@@ -254,19 +254,19 @@ public:
             }
         }
 
-        // A low number of imports indicates that the binary is packed.
-        auto imports = pe.count_imported_functions();
-
-        // A single import could indicate that the file is a .NET executable; don't warn about that.
+        // A single CLR bootstrap import is normal for managed executables and DLLs.
+        const auto imports = pe.count_imported_functions();
+        bool clr_bootstrap = false;
         if (imports == 1)
         {
-            auto mscoree = pe.find_imported_dlls("mscoree.dll");
+            const auto mscoree = pe.find_imported_dlls(R"(mscoree\.dll)");
             if (!mscoree->empty())
             {
-
-                auto corexemain = mscoree->at(0)->get_imports();
-                if (!corexemain->empty() && corexemain->at(0)->Name == "_CorExeMain") {
-                    return res;
+                const auto symbols = mscoree->front()->get_imports();
+                if (symbols && !symbols->empty())
+                {
+                    const auto& name = symbols->front()->Name;
+                    clr_bootstrap = name == "_CorExeMain" || name == "_CorDllMain";
                 }
             }
         }
@@ -288,7 +288,7 @@ public:
             }
         }
 
-        if (imports < min_imports)
+        if (imports < min_imports && !clr_bootstrap)
         {
             std::stringstream ss;
             ss << "The PE only has " << imports << " import(s).";
