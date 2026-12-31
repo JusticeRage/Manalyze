@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <thread>
 
@@ -892,6 +893,14 @@ BOOST_AUTO_TEST_CASE(parse_header_only_relocation_block)
 	BOOST_CHECK(relocations->front()->TypesOffsets.empty());
 }
 
+static void check_undecoded_debug(const mana::PE& pe, size_t count)
+{
+	const auto entries = pe.get_debug_info();
+	BOOST_REQUIRE_EQUAL(entries->size(), count);
+	BOOST_CHECK(entries->front()->Filename.empty());
+	BOOST_CHECK(!entries->front()->PayloadDecoded);
+}
+
 BOOST_AUTO_TEST_CASE(reject_debug_misc_shorter_than_header)
 {
 	for (bool unicode : {false, true}) {
@@ -900,7 +909,7 @@ BOOST_AUTO_TEST_CASE(reject_debug_misc_shorter_than_header)
 			ErrorCapture errors;
 			auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "short-debug-misc.exe");
 			BOOST_REQUIRE(pe && pe->is_valid());
-			BOOST_CHECK(pe->get_debug_info()->empty());
+			check_undecoded_debug(*pe, 1);
 			BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 		}
 	}
@@ -914,7 +923,7 @@ BOOST_AUTO_TEST_CASE(reject_debug_misc_without_bounded_string)
 			ErrorCapture errors;
 			auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "unbounded-debug-misc.exe");
 			BOOST_REQUIRE(pe && pe->is_valid());
-			BOOST_CHECK(pe->get_debug_info()->empty());
+			check_undecoded_debug(*pe, 1);
 			BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 		}
 	}
@@ -926,7 +935,7 @@ BOOST_AUTO_TEST_CASE(reject_debug_misc_with_odd_unicode_length)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "odd-debug-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -936,7 +945,7 @@ BOOST_AUTO_TEST_CASE(reject_debug_misc_length_beyond_payload)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "oversized-debug-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -948,7 +957,7 @@ BOOST_AUTO_TEST_CASE(reject_debug_misc_payload_beyond_file)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "truncated-debug-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -975,8 +984,9 @@ BOOST_AUTO_TEST_CASE(reject_unterminated_ascii_debug_misc_and_recover_sibling)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "unterminated-ascii-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, 2);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -992,8 +1002,9 @@ BOOST_AUTO_TEST_CASE(reject_unterminated_utf16_debug_misc_and_recover_sibling)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "unterminated-utf16-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, 2);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -1018,8 +1029,9 @@ BOOST_AUTO_TEST_CASE(reject_invalid_utf16_debug_misc_and_recover_sibling)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "invalid-utf16-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, 2);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -1032,7 +1044,7 @@ BOOST_AUTO_TEST_CASE(reject_codeview_filename_without_in_range_terminator)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "unterminated-codeview.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("CodeView"), std::string::npos);
 }
 
@@ -1044,7 +1056,7 @@ BOOST_AUTO_TEST_CASE(reject_codeview_size_below_rsds_header)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "short-codeview.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("CodeView"), std::string::npos);
 }
 
@@ -1060,7 +1072,7 @@ BOOST_AUTO_TEST_CASE(reject_codeview_payload_beyond_eof)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "eof-codeview.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_debug_info()->empty());
+	check_undecoded_debug(*pe, 1);
 	BOOST_CHECK_NE(errors.str().find("CodeView"), std::string::npos);
 }
 
@@ -1097,8 +1109,9 @@ BOOST_AUTO_TEST_CASE(recover_after_malformed_codeview_entry)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "recover-debug.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, 2);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 	BOOST_CHECK_NE(errors.str().find("CodeView"), std::string::npos);
 }
 
@@ -1110,8 +1123,9 @@ BOOST_AUTO_TEST_CASE(recover_after_invalid_debug_misc_entry)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "recover-misc.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, 2);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 	BOOST_CHECK_NE(errors.str().find("IMAGE_DEBUG_MISC"), std::string::npos);
 }
 
@@ -1205,8 +1219,9 @@ BOOST_AUTO_TEST_CASE(cap_malformed_debug_diagnostics_without_stopping_scan)
 	ErrorCapture errors;
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "capped-debug-errors.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_REQUIRE_EQUAL(pe->get_debug_info()->size(), 1);
-	BOOST_CHECK_EQUAL(pe->get_debug_info()->front()->Filename, "ok");
+	check_undecoded_debug(*pe, malformed_entries + 1);
+	BOOST_CHECK(pe->get_debug_info()->back()->PayloadDecoded);
+	BOOST_CHECK_EQUAL(pe->get_debug_info()->back()->Filename, "ok");
 
 	const std::string output = errors.str();
 	const std::string diagnostic = "Invalid CodeView debug entry.";

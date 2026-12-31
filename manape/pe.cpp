@@ -857,7 +857,8 @@ bool PE::_parse_debug()
 	}
 
 	unsigned int size = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
-	unsigned int number_of_entries = _ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG].Size / size;
+	const auto number_of_entries = std::min<unsigned int>(
+		_ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG].Size / size, 65536);
 
 	for (unsigned int i = 0 ; i < number_of_entries ; ++i)
 	{
@@ -873,6 +874,8 @@ bool PE::_parse_debug()
 			return false;
 		}
 
+		debug->FileOffset = next_entry - size;
+		_debug_entries.push_back(debug);
 		// VC++ Debug information
 		if (debug->Type == nt::DEBUG_TYPES.at("IMAGE_DEBUG_TYPE_CODEVIEW"))
 		{
@@ -925,8 +928,18 @@ bool PE::_parse_debug()
 				if (fseek(_file_handle.get(), next_entry, SEEK_SET)) return false;
 				continue;
 			}
+			debug->Signature = signature;
+            if (signature == 0x53445352) {
+                memcpy(debug->Guid, fixed_data, 16);
+                memcpy(&debug->Age, fixed_data + 16, 4);
+            } else {
+                memcpy(&debug->PdbOffset, fixed_data, 4);
+                memcpy(&debug->PdbTimeDateStamp, fixed_data + 4, 4);
+                memcpy(&debug->Age, fixed_data + 8, 4);
+            }
 			debug->Filename = filename;
-			if (fseek(_file_handle.get(), next_entry, SEEK_SET)) return false;
+			debug->PayloadDecoded = true;
+            if (fseek(_file_handle.get(), next_entry, SEEK_SET)) return false;
 		}
 		else if (debug->Type == nt::DEBUG_TYPES.at("IMAGE_DEBUG_TYPE_MISC"))
 		{
@@ -976,9 +989,9 @@ bool PE::_parse_debug()
 				continue;
 			}
 			debug->Filename = misc.DbgFile;
+			debug->PayloadDecoded = true;
 			if (fseek(_file_handle.get(), next_entry, SEEK_SET)) return false;
 		}
-		_debug_entries.push_back(debug);
 	}
 
 	return true;
