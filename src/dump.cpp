@@ -631,6 +631,18 @@ void dump_summary(const mana::PE& pe, io::OutputFormatter& formatter)
 	}
 
 	summary->append(std::make_shared<io::OutputTreeNode>("Architecture", *nt::translate_to_flag(h.Machine, nt::MACHINE_TYPES)));
+	if (h.Machine == 0xaa64 && !pe.get_exceptions().empty()) {
+		unsigned int packed = 0, fragments = 0, full = 0;
+		for (const auto& function : pe.get_exceptions()) {
+			if (!function.arm64) continue;
+			if (function.arm64->flag == 1) ++packed;
+			else if (function.arm64->flag == 2) ++fragments;
+			else ++full;
+		}
+		summary->append(std::make_shared<io::OutputTreeNode>("ARM64 unwind records",
+			std::to_string(full) + " full, " + std::to_string(packed) + " packed, " +
+			std::to_string(fragments) + " packed fragments"));
+	}
 	mana::image_optional_header ioh = *pe.get_image_optional_header();
 	summary->append(std::make_shared<io::OutputTreeNode>("Subsystem", *nt::translate_to_flag(ioh.Subsystem, nt::SUBSYSTEMS)));
 	summary->append(std::make_shared<io::OutputTreeNode>("Compilation Date", *utils::timestamp_to_string(h.TimeDateStamp)));

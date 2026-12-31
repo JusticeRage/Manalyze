@@ -65,7 +65,7 @@ Since Manalyze implements a PE parser, you can use it to look closely at the str
 
 Here is the list of all supported categories:
 
-* **summary**: Contains general information on the input file. It gathers all the metadata which may be relevant to the interests of a malware researcher: possible debug paths present in the binary, a list of detected resource and/or manifest languages, compilation date, etc.
+* **summary**: Contains general information on the input file. It gathers all the metadata which may be relevant to the interests of a malware researcher: possible debug paths present in the binary, a list of detected resource and/or manifest languages, compilation date, etc. For ARM64 binaries the summary also counts full unwind records, packed functions and packed fragments.
 * **dos**, **pe**, **opt**: The DOS, PE, and PE optional headers respectively.
 * **sections**; The sections of the PE. Note that if the ``--hashes`` option has been set, the returned information will also contain the hashes of each section.
 * **imports** and **exports**: The imported functions and exported functions of the input file.
