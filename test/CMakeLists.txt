@@ -10,7 +10,9 @@ add_executable(manalyze-tests fixtures.cpp import_tls_fixtures.cpp hash-library.
                                ../src/import_hash.cpp ../src/cli.cpp ../src/config_parser.cpp ../src/output_formatter.cpp)
 add_dependencies(manalyze-tests manalyze)
 
-add_library(manape-parser-test-static STATIC ${MANAPE_SOURCES})
+add_library(manape-parser-test-static STATIC
+	$<TARGET_OBJECTS:manape-parser-internal>
+	${MANAPE_SOURCES})
 target_compile_definitions(manape-parser-test-static
 	PUBLIC MANAPE_STATIC
 	PRIVATE MANALYZE_PARSER_TESTING)
