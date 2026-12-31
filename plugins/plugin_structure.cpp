@@ -132,7 +132,10 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt, 
     for (size_t i = 0; i < sections->size(); ++i) {
         const auto& s = sections->at(i);
         const Address ptr = s->get_pointer_to_raw_data(), size = s->get_size_of_raw_data();
-        const Address va = s->get_virtual_address(), extent = std::max<Address>(s->get_virtual_size(), size);
+        const Address va = s->get_virtual_address();
+        // Raw data includes file alignment padding. Only fall back to its
+        // length when the section has no declared virtual size.
+        const Address extent = s->get_virtual_size() ? s->get_virtual_size() : size;
         const auto label = section(i);
         if (size) {
             raw.push_back({ptr, ptr + size, i});

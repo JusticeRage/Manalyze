@@ -54,6 +54,7 @@ def test_overlaps_only_escalate_for_conflicting_entry_bytes(image):
     put(data, other, "PointerToRawData", first.PointerToRawData)
     assert "file offset 0x400" in finding(data)["Sections"][0]
     put(data, other, "VirtualAddress", first.VirtualAddress)
+    put(data, other, "Misc_VirtualSize", first.Misc_VirtualSize)
     put(data, other, "SizeOfRawData", first.SizeOfRawData)
     assert any("RVA 0x1000" in msg for msg in finding(data)["Sections"])
     put(data, other, "PointerToRawData", first.PointerToRawData + 512)
@@ -97,7 +98,7 @@ def test_partial_analysis_includes_affected_directory_and_location(image):
 def test_directory_coverage_does_not_bridge_gaps(image):
     data, pe = image
     iat = pe.OPTIONAL_HEADER.DATA_DIRECTORY[12]
-    put(data, iat, "VirtualAddress", 0x27FC)
+    put(data, iat, "VirtualAddress", pe.sections[0].VirtualAddress + pe.sections[0].Misc_VirtualSize - 4)
     put(data, iat, "Size", 8)
     assert "unmapped" in finding(data)["Directories"][0]
 
@@ -126,3 +127,24 @@ def test_header_padding_is_distinct_from_the_section_table(image):
     report = finding(data)
     assert any("section table" in msg for msg in report["Headers"])
     assert any(f"header structures at file offset {table_end-1:#x}" in msg for msg in report["Sections"])
+
+
+def test_virtual_ranges_ignore_file_alignment_padding(image):
+    data, pe = image
+    left, right = pe.sections[4:6]
+    boundary = left.VirtualAddress + left.Misc_VirtualSize
+    put(data, right, "VirtualAddress", boundary)
+    last = pe.sections[-1]
+    put(data, pe.OPTIONAL_HEADER, "SizeOfImage", last.VirtualAddress + last.Misc_VirtualSize)
+    result = finding(data)
+    assert any("Misaligned SizeOfImage" in msg for msg in result["Headers"])
+    assert not any("overlaps" in msg or "beyond SizeOfImage" in msg for msg in result["Sections"])
+
+    put(data, right, "VirtualAddress", boundary - 1)
+    assert any("overlaps" in msg for msg in finding(data)["Sections"])
+
+
+def test_missing_virtual_size_falls_back_to_raw_length(image):
+    data, pe = image
+    put(data, pe.sections[0], "Misc_VirtualSize", 0)
+    assert m.PE.from_bytes(data).analyze("structure") == []

@@ -97,6 +97,11 @@ The following plugins are available:
   distinguishes file offsets from RVAs and lists up to 16 findings per category.
   An empty result means none of these checks found an inconsistency.
 
+  The last section descriptor marks the end of the header structures.
+  Space after it within ``SizeOfHeaders`` is reported separately as padding.
+  Virtual ranges use ``VirtualSize`` and fall back to ``SizeOfRawData`` when
+  ``VirtualSize`` is zero. File ranges still include raw alignment padding.
+
   Individual findings are informational. A suspicious verdict requires an entry
   point that maps to different file offsets in overlapping sections or falls in
   the zero-filled part of a writable, executable section. A section with no raw
