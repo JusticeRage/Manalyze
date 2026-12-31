@@ -148,3 +148,28 @@ def test_missing_virtual_size_falls_back_to_raw_length(image):
     data, pe = image
     put(data, pe.sections[0], "Misc_VirtualSize", 0)
     assert m.PE.from_bytes(data).analyze("structure") == []
+
+
+def test_entry_point_in_raw_padding_has_a_distinct_location(image):
+    data, pe = image
+    first = pe.sections[0]
+    delta = first.Misc_VirtualSize + 4
+    address = first.VirtualAddress + delta
+    put(data, pe.OPTIONAL_HEADER, "AddressOfEntryPoint", address)
+    message, = finding(data)["Entry point"]
+    assert "beyond VirtualSize" in message and f"file offset {first.PointerToRawData + delta:#x}" in message
+
+    # An adjacent section owns the RVA despite the first section's raw padding.
+    other = pe.sections[5]
+    put(data, other, "VirtualAddress", address)
+    put(data, other, "Characteristics", first.Characteristics)
+    assert "Entry point" not in finding(data)
+
+
+def test_virtual_only_directory_report_does_not_invent_an_offset(image):
+    data, pe = image
+    section = pe.sections[2]
+    tail = section.VirtualAddress + section.SizeOfRawData
+    put(data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[6], "VirtualAddress", tail)
+    message, = finding(data)["Incomplete analysis"]
+    assert "virtual-only" in message and "file offset" not in message

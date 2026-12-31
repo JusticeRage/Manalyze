@@ -128,6 +128,7 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt, 
     const Address ep = opt.AddressOfEntryPoint, file_size = pe.get_filesize();
     const auto entry = "RVA " + hex_address(ep);
     std::optional<Address> entry_offset;
+    std::optional<Address> padding_offset;
     bool found = false;
     for (size_t i = 0; i < sections->size(); ++i) {
         const auto& s = sections->at(i);
@@ -156,7 +157,13 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt, 
         if (opt.SectionAlignment && va % opt.SectionAlignment)
             findings.add("Sections", label + " has misaligned RVA " + hex_address(va));
 
-        if (!ep || !mapped.back().contains(ep)) continue;
+        if (!ep || ep < va) continue;
+        if (!mapped.back().contains(ep)) {
+            // Prefer a real virtual match in a later section over raw padding.
+            const auto delta = ep - va;
+            if (delta < size && ptr + delta < file_size) padding_offset = ptr + delta;
+            continue;
+        }
         found = true;
         const auto flags = s->get_characteristics();
         const bool executable = flags & nt::SECTION_CHARACTERISTICS.at("IMAGE_SCN_MEM_EXECUTE");
@@ -178,7 +185,12 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt, 
                              " at file offset " + hex_address(offset));
         }
     }
-    if (ep && !found) findings.add("Entry point", entry + " is outside all sections");
+    if (ep && !found) {
+        if (padding_offset)
+            findings.add("Entry point", entry + " is beyond VirtualSize but inside raw data at file offset " +
+                         hex_address(*padding_offset));
+        else findings.add("Entry point", entry + " is outside all sections");
+    }
     if (ep && ep >= opt.SizeOfImage) findings.add("Entry point", entry + " is outside SizeOfImage");
     check_overlaps(raw, "file offset ", findings);
     check_overlaps(mapped, "RVA ", findings);
@@ -223,6 +235,11 @@ void check_directories(const mana::PE& pe, const mana::image_optional_header& op
         if (state.status == mana::directory_status::partial || state.status == mana::directory_status::invalid) {
             auto message = where + (state.status == mana::directory_status::partial ?
                 " was partially parsed (" + std::to_string(state.records) + " records retained)" : " could not be parsed");
+            if (!state.offset && i != IMAGE_DIRECTORY_ENTRY_SECURITY) {
+                const auto section = pe.get_section_by_rva(start);
+                if (section && start - section->get_virtual_address() >= section->get_size_of_raw_data())
+                    message += " in virtual-only section data";
+            }
             for (const auto& diagnostic : pe.get_diagnostics()) {
                 if (diagnostic.directory == i) {
                     message += " (" + diagnostic.code + ")";

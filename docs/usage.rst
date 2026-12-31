@@ -101,6 +101,9 @@ The following plugins are available:
   Space after it within ``SizeOfHeaders`` is reported separately as padding.
   Virtual ranges use ``VirtualSize`` and fall back to ``SizeOfRawData`` when
   ``VirtualSize`` is zero. File ranges still include raw alignment padding.
+  The plugin reports an entry point in raw padding separately when it lies
+  outside every section's virtual range. It also identifies directories in
+  zero-filled section data where no file offset exists.
 
   Individual findings are informational. A suspicious verdict requires an entry
   point that maps to different file offsets in overlapping sections or falls in
