@@ -90,3 +90,44 @@ Exceptions on both sides count as unresolved. Non-MZ inputs are skipped.
 Each file runs in a separate worker with a default 240-second deadline and
 1,400 MiB address space limit. For large inputs, use fewer workers and a
 higher limit, for example `--jobs 1 --memory-mib 4096`.
+
+### Compare two Manalyze revisions locally
+
+On Linux, use the same copy of `manapy/tools/corpus_regression.py` with
+two Python environments containing the respective builds. Each build
+must expose `PE.directory_info` and `PE.analyze`. Both runs use the
+same input formats and worker limits as the pefile comparison above.
+Keep the inputs unchanged and write snapshots outside the input tree.
+
+```sh
+tool=manapy/tools/corpus_regression.py
+umask 077
+/path/to/baseline/bin/python "$tool" snapshot /path/to/catalog.json \
+  --label baseline --goodware /path/to/goodware.json > before.json
+/path/to/candidate/bin/python "$tool" snapshot /path/to/catalog.json \
+  --label candidate --goodware /path/to/goodware.json > after.json
+python "$tool" diff before.json after.json
+```
+
+The optional goodware file is a JSON list or object whose entries or
+values contain a `sha256` field. Unlabelled files have unknown ground truth.
+The default plugin is `structure`. Use e.g. `--plugins structure,imports`
+on both runs to compare multiple offline plugins. The tool rejects
+`all` and network plugins. Use an isolated offline environment with
+untrusted samples. Snapshots contain per-input fingerprints, counts,
+statuses, verdicts and performance measurements. Keep them private.
+
+The diff requires matching input digests, goodware labels and plugin
+selections. It counts each distinct input once. Directory changes are
+keyed by PE directory index. Gains and losses count retained records
+per input, so changes in opposite directions stay visible. A change to
+plugin text or details can change the output fingerprint without changing
+the verdict. Goodware alerts count files with at least one suspicious or
+malicious verdict. Timeouts, signals and failures appear in the status
+counts.
+
+Performance pairs list baseline first and candidate second for files
+parsed successfully by both. CPU time covers parsing, plugin analysis
+and fingerprinting, excluding archive extraction. Peak worker RSS includes
+input buffers. Repeat runs on the same host with the same worker limits
+before drawing conclusions about small changes.
