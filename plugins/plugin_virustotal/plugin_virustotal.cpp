@@ -99,7 +99,16 @@ public:
 			return res;
 		}
 
-		std::string sha256_hash = *hash::hash_file(*hash::ALL_DIGESTS[ALL_DIGESTS_SHA256], *pe.get_path());
+		class SHA256 digest;
+		for (std::uint64_t pos = 0; pos < pe.get_filesize(); ) {
+			auto bytes = pe.get_bytes_at_offset(pos, 65536);
+			if (!bytes || bytes->empty()) {
+				return res;
+			}
+			digest.add(bytes->data(), bytes->size());
+			pos += bytes->size();
+		}
+		std::string sha256_hash = digest.getHash();
 		std::string json;
 
 		try {

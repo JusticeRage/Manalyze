@@ -41,7 +41,13 @@ public:
 	{
 		pResult res = create_result();
 
-		WINTRUST_FILE_INFO file_info;
+		// WinVerifyTrust requires a real filesystem path, never a display name.
+        if (!pe.is_file_backed()) {
+            PRINT_WARNING << "Windows Authenticode verification requires a file." << std::endl;
+            return res;
+        }
+
+        WINTRUST_FILE_INFO file_info;
 		memset(&file_info, 0, sizeof(file_info));
 		file_info.cbStruct = sizeof(WINTRUST_FILE_INFO);
 		std::string path = *pe.get_path();

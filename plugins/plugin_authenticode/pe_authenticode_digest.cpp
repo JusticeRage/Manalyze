@@ -45,45 +45,29 @@ std::string get_authenticode_hash(const mana::PE& pe, const std::string& digest_
     // between sections, etc. The following way is much simpler and works in all cases: just hash everything
     // before the certificate data, only excluding two fields (Checksum and the IMAGE_DIRECTORY_ENTRY_SECURITY
     // information.
-    FILE* f = fopen(pe.get_path()->c_str(), "rb");
-    auto size = dosh->e_lfanew + sizeof(mana::pe_header) + 0x40; // Offset of the Checksum.
-    std::vector<std::uint8_t> buffer(size);
-    fread(buffer.data(), 1, size, f);
-    h->add(buffer.data(), size);
-    // Hash everything up to the Checksum then skip it.
-    fseek(f, 4, SEEK_CUR);
-    // Now reach the SECURITY directory information. For x64 binaries, it's 0x10 bytes further.
-    size = 0x3C;
-    if (pe.get_architecture() == mana::PE::x64) {
-        size += 0x10;
-    }
-    buffer.resize(size);
-    fread(buffer.data(), 1, size, f);
-    h->add(buffer.data(), size);
-    // Again, hash everything up to here then skip the ignored field.
-    fseek(f, 8, SEEK_CUR);
-
-    // Now hash everything else in the file up to the certificate data.
-    if (ioh->directories[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress < ftell(f))
-    {
-        PRINT_WARNING << "[plugin_authenticode] Error: the certificate data is located in the PE header. "
-                         "The PE was almost certainly crafted manually." << std::endl;
-        return h->getHash(); // Return the current meaningless hash to make sure the verification will fail.
+    const std::uint64_t checksum = static_cast<std::uint64_t>(dosh->e_lfanew) + sizeof(mana::pe_header) + 0x40;
+    const auto security = checksum + 4 + (pe.get_architecture() == mana::PE::x64 ? 0x4C : 0x3C);
+    const auto certificate = ioh->directories[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress;
+    if (certificate < security + 8 || certificate > pe.get_filesize()) {
+        return "";
     }
 
-    size_t remaining = ioh->directories[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress - static_cast<size_t>(ftell(f));
-    while (remaining)
-    {
-        size_t chunk_size = std::min(remaining, static_cast<size_t>(4096));
-        buffer.resize(chunk_size);
-        auto read_bytes = fread(buffer.data(), 1, chunk_size, f);
-        if (read_bytes == 0) { // Read error or EOF. Try hashing what we have, but things are bleak.
-            break;
+    auto add_range = [&](std::uint64_t offset, std::uint64_t end) {
+        while (offset < end) {
+            const auto count = static_cast<size_t>(std::min<std::uint64_t>(end - offset, 65536));
+            auto bytes = pe.get_bytes_at_offset(offset, count);
+            if (!bytes || bytes->size() != count) {
+                return false;
+            }
+            h->add(bytes->data(), count);
+            offset += count;
         }
-        h->add(buffer.data(), read_bytes);
-        remaining -= read_bytes;
+        return true;
+    };
+    if (!add_range(0, checksum) || !add_range(checksum + 4, security) ||
+        !add_range(security + 8, certificate)) {
+        return "";
     }
-    fclose(f);
 
     // Usually, I would need to use a smart pointer here as the received std::string is allocated in another module.
     // However, this is Linux only code, so there won't be a memory corruption when this plugin tries to free it.

@@ -15,7 +15,7 @@
 	along with Manalyze.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "yara/yara_wrapper.h"
+#include "yara_memory.h"
 // The structure used to communicate with the yara ManaPE module.
 #include "yara/modules/manape_data.h"
 
@@ -111,11 +111,23 @@ public:
 				 bool (*callback)(const mana::PE&, yara::Match::pSingleMatch) = nullptr)
 	{
 		pResult res = create_result();
-		if (!_load_rules()) {
-			return res;
+		yara::const_matches m;
+		if (pe.is_file_backed() && std::filesystem::is_regular_file(*pe.get_path()))
+		{
+			if (!_load_rules()) {
+				return res;
+			}
+			m = _engine.scan_file(*pe.get_path(), _create_manape_module_data(pe));
 		}
-
-		yara::const_matches m = _engine.scan_file(*pe.get_path(), _create_manape_module_data(pe));
+		else
+		{
+			auto bytes = pe.get_raw_bytes(SIZE_MAX);
+			if (!bytes || bytes->size() != pe.get_filesize()) {
+				return res;
+			}
+			m = yara::scan_pe_bytes(mana::paths::resolve_data_path(_rule_file), *bytes,
+			                        _create_manape_module_data(pe));
+		}
 		if (m && !m->empty())
 		{
 			bool found_valid = false;  // False as long as a valid string hasn't been found

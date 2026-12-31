@@ -14,6 +14,7 @@
 	You should have received a copy of the GNU General Public License
 	along with Manalyze.  If not, see <http://www.gnu.org/licenses/>.
 */
+#include <filesystem>
 #include <iomanip>
 #include <string_view>
 #include "dump.h"
@@ -692,13 +693,32 @@ void dump_rich_header(const mana::PE& pe, io::OutputFormatter& formatter)
 
 void dump_hashes(const mana::PE& pe, io::OutputFormatter& formatter)
 {
-	const_shared_strings hashes = hash::hash_file(hash::ALL_DIGESTS, *pe.get_path());
+	const_shared_strings hashes;
+	pString fuzzy;
+	if (pe.is_file_backed() && std::filesystem::is_regular_file(*pe.get_path()))
+	{
+		// Stream large files without allocating a second copy of the input.
+		hashes = hash::hash_file(hash::ALL_DIGESTS, *pe.get_path());
+		fuzzy = ssdeep::hash_file(*pe.get_path());
+	}
+	else
+	{
+		auto bytes = pe.get_raw_bytes(SIZE_MAX);
+		if (bytes && bytes->size() == pe.get_filesize()) {
+			hashes = hash::hash_bytes(hash::ALL_DIGESTS, *bytes);
+			fuzzy = ssdeep::hash_buffer(*bytes);
+		}
+	}
+	if (!hashes) {
+		PRINT_ERROR << "Could not read the PE for hashing." << std::endl;
+		return;
+	}
 	io::pNode hashes_node(new io::OutputTreeNode("Hashes", io::OutputTreeNode::LIST));
 	hashes_node->append(std::make_shared<io::OutputTreeNode>("MD5", hashes->at(ALL_DIGESTS_MD5)));
 	hashes_node->append(std::make_shared<io::OutputTreeNode>("SHA1", hashes->at(ALL_DIGESTS_SHA1)));
 	hashes_node->append(std::make_shared<io::OutputTreeNode>("SHA256", hashes->at(ALL_DIGESTS_SHA256)));
 	hashes_node->append(std::make_shared<io::OutputTreeNode>("SHA3", hashes->at(ALL_DIGESTS_SHA3)));
-	hashes_node->append(std::make_shared<io::OutputTreeNode>("SSDeep", *ssdeep::hash_file(*pe.get_path())));
+	hashes_node->append(std::make_shared<io::OutputTreeNode>("SSDeep", fuzzy ? *fuzzy : ""));
 	hashes_node->append(std::make_shared<io::OutputTreeNode>("Imports Hash", hash::hash_imports(pe)));
 	formatter.add_data(hashes_node, *pe.get_path());
 }

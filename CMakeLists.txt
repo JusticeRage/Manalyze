@@ -235,6 +235,7 @@ endif()
 
 # yara dependency
 add_subdirectory(external/yara)
+target_sources(yara PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/yara_memory.cpp)
 
 # hash-library dependency
 add_subdirectory(external/hash-library)
