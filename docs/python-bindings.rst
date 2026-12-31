@@ -232,11 +232,12 @@ The two interfaces expose different conventions where scripts depend on them.
   terminator.
 * ``get_overlay()`` can include the certificate table. Native
   ``overlay_bytes()`` starts after the certificate for signed files.
-* The compatibility view reads complete load configuration fields within
+* ManaPE reads complete load configuration fields within
   the structure size and its containing file region. This handles the
   legacy 64-byte x86 directory size described in the
   `Microsoft PE specification <https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-load-configuration-structure-image-only>`_.
-  The native parser also limits reads to the declared directory size.
+  Other directory sizes also constrain reads. The native ``parsed_size``
+  reports the extent of the complete fields.
 
 Compatibility limits
 --------------------

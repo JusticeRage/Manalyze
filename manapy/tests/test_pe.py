@@ -254,9 +254,10 @@ def test_parse_config() -> None:
     assert cfg["reserved1"] == 0
     assert cfg["edit_list"] == 0
     assert cfg["security_cookie"] == 0x404004
-    # Native ManaPE limits reads to the declared directory, as in test/pe.cpp.
-    assert cfg["se_handler_table"] == 0
-    assert cfg["se_handler_count"] == 0
+    # The PE32 legacy directory advertises only the first 64 bytes.
+    assert cfg["parsed_size"] == 0x5C
+    assert cfg["se_handler_table"] == 0x403270
+    assert cfg["se_handler_count"] == 4
 
     # A full-size directory exposes the additional fields.
     data = bytearray(Path("testfiles/manatest.exe").read_bytes())

@@ -297,6 +297,7 @@ py::dict to_dict(const mana::image_load_config_directory& c)
 {
 	py::dict d;
 	d["size"] = c.Size;
+	d["parsed_size"] = c.ParsedSize;
 	d["time_date_stamp"] = c.TimeDateStamp;
 	d["major_version"] = c.MajorVersion;
 	d["minor_version"] = c.MinorVersion;

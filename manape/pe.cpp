@@ -1626,8 +1626,20 @@ bool PE::_parse_config()
 
 	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
 	const std::uint64_t root_offset = rva_to_offset(directory.VirtualAddress);
-	const std::uint64_t effective_extent = std::min<std::uint64_t>(config.Size,
-		std::min<std::uint64_t>(directory.Size, _file_size - root_offset));
+	// Some PE32 linkers advertise the XP-era 64-byte directory even when
+	// the structure has later fields. Never extend beyond its backing region.
+	const bool legacy = _ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") && directory.Size == 64;
+	std::uint64_t available = root_offset < _ioh->SizeOfHeaders ? _ioh->SizeOfHeaders - root_offset : 0;
+	for (const auto& section : _sections) {
+		const auto delta = root_offset - section->get_pointer_to_raw_data();
+		if (delta < section->get_size_of_raw_data()) {
+			available = section->get_size_of_raw_data() - delta;
+			break;
+		}
+	}
+	const auto effective_extent = std::min<std::uint64_t>({config.Size, legacy ? config.Size : directory.Size,
+		available, _file_size - root_offset});
+	if (effective_extent < sizeof(config.Size)) return true;
 	const std::uint64_t architecture_field_size =
 		_ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") ? 4 : 8;
 	std::uint64_t read_bytes = sizeof(config.Size);
@@ -1697,6 +1709,7 @@ bool PE::_parse_config()
 		}
 	}
 
+	config.ParsedSize = static_cast<std::uint32_t>(read_bytes);
 	_config = config;
 	return true;
 }

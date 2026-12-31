@@ -1540,8 +1540,8 @@ BOOST_AUTO_TEST_CASE(parse_config)
 	BOOST_CHECK_EQUAL(config.Reserved1, 0);
 	BOOST_CHECK_EQUAL(config.EditList, 0);
 	BOOST_CHECK_EQUAL(config.SecurityCookie, 0x404004);
-	BOOST_CHECK_EQUAL(config.SEHandlerTable, 0);
-	BOOST_CHECK_EQUAL(config.SEHandlerCount, 0);
+	BOOST_CHECK_EQUAL(config.SEHandlerTable, 0x403270);
+	BOOST_CHECK_EQUAL(config.SEHandlerCount, 4);
 }
 
 BOOST_AUTO_TEST_CASE(parse_size_only_load_config)
@@ -1557,9 +1557,11 @@ BOOST_AUTO_TEST_CASE(parse_size_only_load_config)
 	BOOST_CHECK_EQUAL(config->SecurityCookie, 0);
 }
 
-BOOST_AUTO_TEST_CASE(limit_load_config_to_declared_directory)
+BOOST_AUTO_TEST_CASE(limit_nonlegacy_load_config_to_declared_directory)
 {
-	auto pe = mana::PE::create("testfiles/manatest.exe");
+	auto bytes = read_binary_file("testfiles/manatest.exe");
+	write_u32(bytes, 0x01bc, 66);
+	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "partial-field.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
 	const auto config = pe->get_config();
 	BOOST_REQUIRE(config);

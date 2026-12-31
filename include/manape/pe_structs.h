@@ -479,6 +479,7 @@ typedef struct image_load_config_directory_t
 	std::uint64_t GuardXFGTableDispatchFunctionPointer;
 	std::uint64_t CastGuardOsDeterminedFailureMode;
 	std::uint64_t GuardMemcpyFunctionPointer;
+	std::uint32_t ParsedSize;
 } image_load_config_directory;
 
 // ----------------------------------------------------------------------------

@@ -1241,10 +1241,9 @@ class PE:
         return _View(struct=Structure._record("IMAGE_TLS_DIRECTORY", self._directory_offset(9), 4*width+8, fields))
 
     def _load_config(self):
-        if not self.native.load_config:
+        config = self.native.load_config
+        if not config:
             return None
-        # The x86 directory size can be 64 for XP compatibility. Use the
-        # structure's Size, limited to complete fields in the same file region.
         ptr = "Q" if self._wide else "I"
         affinity = "Q:ProcessAffinityMask I:ProcessHeapFlags" if self._wide else "I:ProcessHeapFlags I:ProcessAffinityMask"
         layout = f"""
@@ -1264,9 +1263,8 @@ class PE:
         {ptr}:GuardEHContinuationCount {ptr}:GuardXFGCheckFunctionPointer {ptr}:GuardXFGDispatchFunctionPointer
         {ptr}:GuardXFGTableDispatchFunctionPointer {ptr}:CastGuardOsDeterminedFailureMode {ptr}:GuardMemcpyFunctionPointer
         """
-        rva = self.OPTIONAL_HEADER.DATA_DIRECTORY[10].VirtualAddress
         pos = self._directory_offset(10)
-        available = min(len(self.get_data(rva, 320)), self.native.load_config["size"])
+        available = config["parsed_size"]
         fields = []
         for field in layout.split():
             available -= struct.calcsize("<" + field.split(":")[0])
