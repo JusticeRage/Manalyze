@@ -655,3 +655,20 @@ def test_resource_in_zero_fill_is_not_a_direct_offset():
     native = m.PE.from_bytes(data)
     assert not native.resources and native.resources_partial
     assert any("file-backed" in message for message in native.warnings)
+
+
+def test_zero_size_pe32_config_retains_only_the_complete_legacy_prefix():
+    data = bytearray(Path("testfiles/manatest.exe").read_bytes())
+    original = pefile.PE(data=data)
+    slot = original.OPTIONAL_HEADER.DATA_DIRECTORY[10].get_file_offset()
+    pos = original.DIRECTORY_ENTRY_LOAD_CONFIG.struct.get_file_offset()
+    struct.pack_into("<I", data, slot + 4, 64)
+    struct.pack_into("<I", data, pos, 0)
+    struct.pack_into("<II", data, pos + 60, 0x401000, 0x402000)
+    parsed = pefile.PE(data=data)
+    assert parsed.native.directory_info[10]["status"] == "partial"
+    cfg = parsed.DIRECTORY_ENTRY_LOAD_CONFIG.struct
+    assert cfg.Size == 0 and cfg.SecurityCookie == 0x401000
+    assert not hasattr(cfg, "SEHandlerTable")
+    struct.pack_into("<I", data, slot + 4, 60)
+    assert m.PE.from_bytes(data).load_config is None

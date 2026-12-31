@@ -1737,20 +1737,23 @@ bool PE::_parse_config()
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true; // Non fatal
 	}
-	if (config.Size < sizeof(config.Size))
-	{
+	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
+	const auto [root_offset, available] = _file_span(directory.VirtualAddress);
+	const bool legacy = _ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") && directory.Size == 64;
+	// A zero internal size can still leave a complete PE32 prefix through
+	// SecurityCookie. Keep the original Size and flag the recovery as partial.
+	const bool recover = legacy && !config.Size && available >= directory.Size;
+	if (recover) {
+		PRINT_WARNING << "Zero load configuration size. Using the 64-byte PE32 directory." << std::endl;
+	} else if (config.Size < sizeof(config.Size)) {
 		PRINT_ERROR << "Invalid IMAGE_LOAD_CONFIG_DIRECTORY size."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 
-	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
-	const auto [root_offset, available] = _file_span(directory.VirtualAddress);
-	// Some PE32 linkers advertise the XP-era 64-byte directory even when
-	// the structure has later fields. Never extend beyond its backing region.
-	const bool legacy = _ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") && directory.Size == 64;
-	const auto effective_extent = std::min<std::uint64_t>({config.Size, legacy ? config.Size : directory.Size,
-		available});
+	// Some PE32 linkers advertise 64 bytes even when later fields exist.
+	const auto extent = recover ? directory.Size : config.Size;
+	const auto effective_extent = std::min<std::uint64_t>({extent, legacy ? extent : directory.Size, available});
 	if (effective_extent < sizeof(config.Size)) return true;
 	const std::uint64_t architecture_field_size =
 		_ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") ? 4 : 8;
