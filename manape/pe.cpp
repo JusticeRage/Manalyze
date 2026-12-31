@@ -1254,12 +1254,11 @@ bool PE::_parse_exports()
 		return true; // No exports
 	}
 
-	// Read the export name
+	// A missing DLL name does not invalidate the independent function table.
 	unsigned int offset = rva_to_offset(_ied->Name);
-	if (!offset || !utils::read_string_at_offset(_file_handle.get(), offset, _ied->NameStr))
+	if (!_ied->Name || !offset || !utils::read_string_at_offset(_file_handle.get(), offset, _ied->NameStr))
 	{
-		PRINT_ERROR << "Could not read the exported DLL name." << DEBUG_INFO_INSIDEPE << std::endl;
-		return true;
+		PRINT_WARNING << "Could not read the exported DLL name." << DEBUG_INFO_INSIDEPE << std::endl;
 	}
 
 	// Get the address and ordinal of each exported function

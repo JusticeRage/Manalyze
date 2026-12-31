@@ -640,6 +640,28 @@ BOOST_AUTO_TEST_CASE(parse_export_tables_outside_directory_root)
 	BOOST_CHECK_EQUAL(pe->get_exports()->front()->Name, "exported");
 }
 
+BOOST_AUTO_TEST_CASE(missing_export_module_name_preserves_symbols)
+{
+    auto bytes = read_binary_file("testfiles/manatest2.exe");
+    write_u32(bytes, 0x150c, 0);
+    ErrorCapture errors(utils::LogLevel::WARNING);
+    auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "unnamed.exe");
+    BOOST_REQUIRE(pe && pe->is_valid());
+    BOOST_REQUIRE_EQUAL(pe->get_exports()->size(), 1);
+    BOOST_CHECK_EQUAL(pe->get_exports()->front()->Name, "exported");
+    BOOST_CHECK_NE(errors.str().find("DLL name"), std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(winsock_ordinal_names_depend_on_library)
+{
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(10, "WSOCK32.dll"), "inet_addr");
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(11, "wsock32.dll"), "inet_ntoa");
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(12, "wsock32.dll"), "ioctlsocket");
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(10, "ws2_32.dll"), "ioctlsocket");
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(11, "ws2_32.dll"), "inet_addr");
+    BOOST_CHECK_EQUAL(*nt::translate_ordinal(12, "ws2_32.dll"), "inet_ntoa");
+}
+
 BOOST_AUTO_TEST_CASE(reject_export_name_count_before_allocation)
 {
 	auto bytes = read_binary_file("testfiles/manatest2.exe");

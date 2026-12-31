@@ -47,9 +47,20 @@ const std::map<std::uint16_t, std::string> OLEAUT32_ORDINALS =
 
 /// ----------------------------------------------------------------------------
 
+// Winsock 1 and Winsock 2 assign different functions to ordinals 10–12.
+// See Wine's dlls/wsock32/wsock32.spec and dlls/ws2_32/ws2_32.spec.
+static std::map<std::uint16_t, std::string> wsock32_ordinals()
+{
+    auto entries = WS2_32_ORDINALS;
+    entries[10] = "inet_addr";
+    entries[11] = "inet_ntoa";
+    entries[12] = "ioctlsocket";
+    return entries;
+}
+
 const std::map<std::string, std::map<std::uint16_t, std::string> > ORDINAL_MAP = {
     { "ws2_32.dll",         WS2_32_ORDINALS },
-    { "wsock32.dll",        WS2_32_ORDINALS },
+    { "wsock32.dll",        wsock32_ordinals() },
     { "oleaut32.dll",       OLEAUT32_ORDINALS }
 };
 
