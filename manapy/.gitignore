@@ -1,0 +1,9 @@
+/build/
+/venv/
+/*.egg-info/
+/*.tar.gz
+*.pyd
+__pycache__/
+.pytest_cache/
+
+/manalyze/yara_rules/
