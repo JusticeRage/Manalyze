@@ -1147,24 +1147,19 @@ class PE:
             elif desc.Type == 4 and record["payload_decoded"]:
                 entry = Structure("IMAGE_DEBUG_MISC", offset,
                                   f"I:DataType I:Length B:Unicode B:Reserved1 H:Reserved2 {size-12}s:Data", self._data)
-            elif desc.Type == 12 and size >= 20:
-                entry = Structure("IMAGE_DEBUG_VC_FEATURE", offset,
-                                  "I:PreVC11 I:C_Cpp I:GS I:SDL I:GuardN", self._data)
-            elif desc.Type == 13 and size >= 4:
-                entry = Structure("IMAGE_DEBUG_POGO", offset, "4s:Signature", self._data)
-                contributions = []
-                pos = offset + 4
-                while pos + 9 <= offset + size and len(contributions) < 16384:
-                    end = self._data.find(b"\0", pos + 8, offset + size)
-                    if end < 0:
-                        self._warn("Unterminated POGO section name")
-                        break
-                    contributions.append(Structure("IMAGE_DEBUG_POGO_ENTRY", pos,
-                                                   f"I:Rva I:Size {end-pos-8}s:Name", self._data))
-                    pos += (end - pos + 4) & ~3
-                vars(entry)["entries"] = contributions
-            elif desc.Type == 20 and size >= 4:
-                entry = Structure("IMAGE_DEBUG_EX_DLLCHARACTERISTICS", offset, "I:ExDllCharacteristics", self._data)
+            elif "vc_feature" in record:
+                fields = ("PreVC11", "C_Cpp", "GS", "SDL", "GuardN")
+                entry = Structure._record("IMAGE_DEBUG_VC_FEATURE", offset, 20,
+                                          {key: (4*i, record["vc_feature"][i]) for i, key in enumerate(fields)})
+            elif "contributions" in record:
+                entry = Structure._record("IMAGE_DEBUG_POGO", offset, 4, {"Signature": (0, record["pogo_signature"])})
+                vars(entry)["entries"] = [
+                    Structure._record("IMAGE_DEBUG_POGO_ENTRY", pos, 8 + len(name),
+                                      {"Rva": (0, rva), "Size": (4, length), "Name": (8, name)})
+                    for pos, rva, length, name in record["contributions"]]
+            elif "ex_dll_characteristics" in record:
+                entry = Structure._record("IMAGE_DEBUG_EX_DLLCHARACTERISTICS", offset, 4,
+                                          {"ExDllCharacteristics": (0, record["ex_dll_characteristics"])})
             result.append(_View(struct=desc, entry=entry))
         return result
 

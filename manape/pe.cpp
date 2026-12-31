@@ -857,6 +857,7 @@ bool PE::_parse_debug()
 	}
 
 	unsigned int size = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
+	size_t payload_budget = 4 * 1024 * 1024;
 	const auto number_of_entries = std::min<unsigned int>(
 		_ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG].Size / size, 65536);
 
@@ -876,6 +877,50 @@ bool PE::_parse_debug()
 
 		debug->FileOffset = next_entry - size;
 		_debug_entries.push_back(debug);
+		if (debug->Type == 12 || debug->Type == 13 || debug->Type == 20) {
+			const auto length = debug->SizeofData;
+			const auto offset = debug->PointerToRawData;
+			if (length < (debug->Type == 12 ? 20u : 4u) || length > payload_budget ||
+				offset > _file_size || length > _file_size - offset) {
+				CAPPED_LOGGING_ERROR
+				PRINT_ERROR << "Invalid or oversized debug payload." << DEBUG_INFO_INSIDEPE << std::endl;
+				CAPPED_LOGGING_END
+				continue;
+			}
+			payload_budget -= length;
+			auto data = get_bytes_at_offset(offset, length);
+			if (!data || data->size() != length) continue;
+			auto word = [&](size_t pos) {
+				std::uint32_t value;
+				memcpy(&value, data->data() + pos, sizeof(value));
+				return value;
+			};
+			debug->PayloadDecoded = true;
+			if (debug->Type == 12) {
+				debug->PreVC11 = word(0);
+				debug->C_Cpp = word(4);
+				debug->GS = word(8);
+				debug->SDL = word(12);
+				debug->GuardN = word(16);
+			} else if (debug->Type == 20) {
+				debug->ExDllCharacteristics = word(0);
+			} else {
+				debug->PogoSignature = word(0);
+				size_t pos = 4;
+				while (pos + 9 <= length && debug->Contributions.size() < 16384) {
+					const auto first = data->begin() + pos + 8;
+					const auto end = std::find(first, data->end(), 0);
+					if (end == data->end()) {
+						PRINT_WARNING << "Unterminated POGO section name" << std::endl;
+						break;
+					}
+					debug->Contributions.push_back({offset + pos, word(pos), word(pos + 4),
+						std::string(first, end)});
+					pos = (static_cast<size_t>(end - data->begin()) + 4) & ~size_t(3);
+				}
+			}
+			continue;
+		}
 		// VC++ Debug information
 		if (debug->Type == nt::DEBUG_TYPES.at("IMAGE_DEBUG_TYPE_CODEVIEW"))
 		{

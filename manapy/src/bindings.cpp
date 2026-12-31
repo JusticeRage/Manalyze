@@ -237,6 +237,17 @@ py::dict to_dict(const mana::debug_directory_entry& e)
     d["filename"] = py::bytes(e.Filename).attr("decode")("utf-8", "replace");
     d["offset"] = e.FileOffset;
     d["payload_decoded"] = e.PayloadDecoded;
+    if (e.PayloadDecoded && e.Type == 12) {
+        d["vc_feature"] = py::make_tuple(e.PreVC11, e.C_Cpp, e.GS, e.SDL, e.GuardN);
+    } else if (e.PayloadDecoded && e.Type == 20) {
+        d["ex_dll_characteristics"] = e.ExDllCharacteristics;
+    } else if (e.PayloadDecoded && e.Type == 13) {
+        d["pogo_signature"] = py::bytes(reinterpret_cast<const char*>(&e.PogoSignature), 4);
+        py::list entries;
+        for (const auto& c : e.Contributions)
+            entries.append(py::make_tuple(c.offset, c.rva, c.size, py::bytes(c.name)));
+        d["contributions"] = entries;
+    }
     if (e.Signature) {
         d["age"] = e.Age;
         if (e.Signature == 0x53445352) {

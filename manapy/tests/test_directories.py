@@ -351,6 +351,18 @@ def test_null_callback_array_preserves_tls_header():
     assert parsed.DIRECTORY_ENTRY_TLS.struct.StartAddressOfRawData
 
 
+def test_native_debug_payloads():
+    data, pe = image()
+    feature = pe.native.debug_info[1]
+    assert len(feature["vc_feature"]) == 5
+    assert pe.native.debug_info[2]["contributions"]
+    struct.pack_into("<II", data, feature["offset"] + 12, 20, 4)
+    struct.pack_into("<I", data, feature["pointer_to_raw_data"], 0x1234)
+    parsed = pefile.PE(data=data)
+    assert parsed.native.debug_info[1]["ex_dll_characteristics"] == 0x1234
+    assert parsed.DIRECTORY_ENTRY_DEBUG[1].entry.ExDllCharacteristics == 0x1234
+
+
 def test_unknown_codeview_payload_preserves_debug_header():
     data, pe = image()
     pos = pe.native.debug_info[0]["pointer_to_raw_data"]

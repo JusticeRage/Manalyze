@@ -375,7 +375,10 @@ Collections:
 - ``type``, ``sizeof_data``
 - ``address_of_raw_data``, ``pointer_to_raw_data``
 - ``filename``
-- ``payload_decoded`` indicates successful native CodeView or MISC decoding.
+- ``payload_decoded`` indicates successful native payload decoding.
+  VC feature records have ``vc_feature`` counters. POGO entries have a
+  ``pogo_signature`` and ``contributions`` containing file offset, RVA,
+  size and name bytes. Extended flags use ``ex_dll_characteristics``.
 
 Each debug entry also has a file ``offset``. CodeView entries expose
 ``signature`` and ``age``, plus ``guid`` for RSDS or ``pdb_offset`` and

@@ -350,6 +350,11 @@ typedef std::shared_ptr<vs_version_info_t> pversion_info;
 // ----------------------------------------------------------------------------
 
 // A complete directory entry can have an unsupported or malformed payload.
+struct pogo_entry {
+	std::uint64_t offset;
+	std::uint32_t rva, size;
+	std::string name;
+};
 typedef struct debug_directory_entry_t
 {
 	std::uint32_t	Characteristics;
@@ -365,6 +370,9 @@ typedef struct debug_directory_entry_t
     std::uint32_t Signature = 0, Age = 0, PdbOffset = 0, PdbTimeDateStamp = 0;
     std::uint8_t Guid[16] = {};
 	bool PayloadDecoded = false;
+	std::vector<pogo_entry> Contributions;
+	std::uint32_t PreVC11 = 0, C_Cpp = 0, GS = 0, SDL = 0, GuardN = 0, ExDllCharacteristics = 0;
+	std::uint32_t PogoSignature = 0;
 } debug_directory_entry;
 typedef std::shared_ptr<debug_directory_entry> pdebug_directory_entry;
 
