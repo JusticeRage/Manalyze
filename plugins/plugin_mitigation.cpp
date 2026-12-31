@@ -89,18 +89,39 @@ class ExploitMitigationsPlugin : public IPlugin
             res->add_information("DEP", "disabled");
         }
 
-        if (res->get_information()->size() > 0) {
-            res->set_summary("The following exploit mitigation techniques have been detected");
+        // Static declarations and linker metadata do not establish runtime enforcement.
+        const bool declared = ioh->DllCharacteristics & nt::DLL_CHARACTERISTICS.at("IMAGE_DLLCHARACTERISTICS_GUARD_CF");
+        const auto flags = config ? config->GuardFlags : 0;
+        const bool instrumented = flags & nt::GUARD_FLAGS.at("IMAGE_GUARD_CF_INSTRUMENTED");
+        const bool has_table = flags & nt::GUARD_FLAGS.at("IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT");
+        const bool table = config && config->GuardCFFunctionTable;
+        const auto count = config ? config->GuardCFFunctionCount : 0;
+        res->add_information("CFG", declared ? (instrumented ? "enabled" : "declared only") :
+                                           (instrumented ? "instrumented only" : "disabled"));
+        if (has_table || table || count) {
+            res->add_information("CFG function table", has_table && table && count ?
+                std::to_string(count) + " targets" : "inconsistent flag, address or count");
         }
 
-		// CFG
-		if (std::find(characteristics.begin(), characteristics.end(), "IMAGE_DLLCHARACTERISTICS_GUARD_CF") !=
-			characteristics.end()) {
-			res->add_information("CFG", "enabled");
-		}
-		else {
-			res->add_information("CFG", "disabled");
-		}
+        const bool xfg = flags & nt::GUARD_FLAGS.at("IMAGE_GUARD_XFG_ENABLED");
+        const bool pointers = config && (config->GuardXFGCheckFunctionPointer ||
+            config->GuardXFGDispatchFunctionPointer || config->GuardXFGTableDispatchFunctionPointer);
+        res->add_information("XFG", xfg ? (pointers ? "enabled" : "declared only") :
+                                         (pointers ? "pointers only" : "not declared"));
+
+        // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS carries CET compatibility.
+        bool compatible = false, incompatible = false, unreadable = false;
+        if (auto entries = pe.get_debug_info()) {
+            for (const auto& entry : *entries) {
+                if (entry->Type != 20) continue;
+                if (!entry->PayloadDecoded) unreadable = true;
+                else if (entry->ExDllCharacteristics & 1) compatible = true;
+                else incompatible = true;
+            }
+        }
+        res->add_information("CET", compatible && incompatible ? "conflicting declarations" :
+            compatible ? "compatible" : unreadable ? "unknown" : "not declared");
+        res->set_summary("Exploit mitigation declarations and instrumentation");
 
         return res;
     }

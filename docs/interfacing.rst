@@ -331,9 +331,12 @@ Here is a sample plugin output for :code:`WannaCry`::
 				"Stack Canary": "disabled", 
 				"SafeSEH": "disabled", 
 				"ASLR": "disabled", 
-				"DEP": "disabled"
+				"DEP": "disabled",
+				"CFG": "disabled",
+				"XFG": "not declared",
+				"CET": "not declared"
 			}, 
-			"summary": "The following exploit mitigation techniques have been detected"
+			"summary": "Exploit mitigation declarations and instrumentation"
 		}, 
 		"virustotal": {
 			"level": 3, 

@@ -92,7 +92,12 @@ The following plugins are available:
 * **packer**: Applies PEiD signatures to try to detect if the file was packed. Warnings will also be raised based on unusual section names and a low number of imports (which can be set in the configuration file to better suit your needs).
 * **imports**: Guesses a PE file's capabilities through its imported functions.
 * **resources**: Analyzes a program's resources to see if it contains encrypted files and/or suspicious filetypes. This plugin also contains a couple of heuristic methods to determine if a file might be a `dropper <https://en.wikipedia.org/wiki/Dropper_%28malware%29>`_.
-* **mitigation**: Checks which exploit mitigation techniques (/GS, SafeSEH, ASLR and DEP) are enabled in the binary.
+* **mitigation**: Reports /GS, SafeSEH, ASLR, DEP, CFG, XFG and CET metadata.
+  CFG compares the optional header declaration with load configuration instrumentation
+  and checks the function table flag, pointer and target count for consistency.
+  XFG compares its guard flag with the presence of check or dispatch pointers.
+  CET compatibility comes from the extended DLL characteristics debug record.
+  These static indicators cannot establish which protections the OS enforces at runtime.
 * **authenticode**: Checks the validity of a PE file's signature. At the moment, this plugin is only available on Windows platforms, since it relies heavily on that operating system's API.
 * **virustotal**: Submits the hash of the input file to VirusTotal to see if any antivirus engine detects it as malware.
 * **all**: Run all plugins.

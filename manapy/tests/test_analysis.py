@@ -106,3 +106,48 @@ def test_plugin_options(tmp_path):
         pe.analyze("packer", config={"missing": {}})
     with pytest.raises(TypeError):
         pe.analyze("packer", config={"packer": {"min_imports": None}})
+
+
+def test_mitigation_declarations_and_instrumentation():
+    import struct
+
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    pe = pefile.PE(data=data, fast_load=True)
+    opt = pe.OPTIONAL_HEADER
+
+    def findings():
+        return m.PE.from_bytes(data).analyze("mitigation")[0].information
+
+    assert findings()["CFG"] == "instrumented only"
+    struct.pack_into("<H", data, opt.get_field_absolute_offset("DllCharacteristics"),
+                     opt.DllCharacteristics | 0x4000)
+    assert findings()["CFG"] == "enabled"
+    config = pe.native.load_config["offset"]
+    struct.pack_into("<I", data, config + 144, 0x800400)
+    result = findings()
+    assert result["CFG"] == "declared only"
+    assert "inconsistent" in result["CFG function table"]
+    assert result["XFG"] == "declared only"
+
+    # Relocate the extended PE32+ load configuration to unused fixture space.
+    section = pe.sections[-3]
+    start = section.PointerToRawData
+    struct.pack_into("<II", data, opt.DATA_DIRECTORY[10].get_file_offset(), section.VirtualAddress, 320)
+    data[start:start + 320] = bytes(320)
+    struct.pack_into("<I", data, start, 320)
+    struct.pack_into("<QQI", data, start + 128, opt.ImageBase + 0x3000, 3, 0x800500)
+    struct.pack_into("<Q", data, start + 280, opt.ImageBase + 0x3030)
+    result = findings()
+    assert result["XFG"] == "enabled"
+    assert result["CFG function table"] == "3 targets"
+
+
+def test_cet_compatibility_requires_decoded_debug_data():
+    import struct
+
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    feature = m.PE.from_bytes(data).debug_info[1]
+    for size, flags, expected in [(4, 1, "compatible"), (4, 2, "not declared"), (1, 1, "unknown")]:
+        struct.pack_into("<II", data, feature["offset"] + 12, 20, size)
+        struct.pack_into("<I", data, feature["pointer_to_raw_data"], flags)
+        assert m.PE.from_bytes(data).analyze("mitigation")[0].information["CET"] == expected
