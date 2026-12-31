@@ -173,3 +173,53 @@ def test_virtual_only_directory_report_does_not_invent_an_offset(image):
     put(data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[6], "VirtualAddress", tail)
     message, = finding(data)["Incomplete analysis"]
     assert "virtual-only" in message and "file offset" not in message
+
+
+def test_debug_diagnostics_distinguish_unknown_signature_and_budget(image):
+    data, pe = image
+    codeview, feature = pe.native.debug_info[:2]
+    offset = codeview["pointer_to_raw_data"]
+    data[offset:offset+4] = b"????"
+    parsed = m.PE.from_bytes(data)
+    state = parsed.directory_info[6]
+    assert state["declared_slots"] == state["records"] == len(pe.native.debug_info)
+    assert state["problem_offset"] == offset and state["problem_rva"] is None
+    assert state["reason"] == "unrecognized CodeView signature"
+    assert not state["limit_reached"]
+    struct.pack_into("<I", data, feature["offset"] + 16, 4194305)
+    limited = m.PE.from_bytes(data).directory_info[6]
+    assert limited["limit_reached"] and limited["reason"] == state["reason"]
+    message, = finding(data)["Incomplete analysis"]
+    assert f"file offset {offset:#x}" in message
+    assert "parser limit reached" in message and state["reason"] in message
+
+
+def test_resource_leaf_at_wrong_depth_has_precise_file_offset(image):
+    data, pe = image
+    start = pe.native.directory_info[2]["offset"]
+    struct.pack_into("<I", data, start + 20, 0)
+    state = m.PE.from_bytes(data).directory_info[2]
+    assert state["reason"] == "resource leaf at type level"
+    assert state["problem_offset"] == start + 20
+    assert state["declared_slots"] is None
+
+
+def test_full_warning_log_does_not_hide_invalid_runtime_functions(image):
+    data, pe = image
+    # Put 110 short CodeView entries in .text to exhaust the per-file log.
+    text = pe.sections[0]
+    debug = pe.OPTIONAL_HEADER.DATA_DIRECTORY[6]
+    put(data, debug, "VirtualAddress", text.VirtualAddress)
+    put(data, debug, "Size", 110 * 28)
+    start = text.PointerToRawData
+    data[start:start+110*28] = struct.pack("<IIHHIIII", 0, 0, 0, 0, 2, 1, 0, 0) * 110
+    functions = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
+    put(data, functions, "Size", 12)
+    pos = pe.get_offset_from_rva(functions.VirtualAddress)
+    struct.pack_into("<III", data, pos, 200, 100, 0)
+    parsed = m.PE.from_bytes(data)
+    assert len(parsed.warnings) == 100
+    state = parsed.directory_info[3]
+    assert state["status"] == "invalid" and state["records"] == 0
+    assert state["problem_offset"] == pos and state["declared_slots"] == 1
+    assert "invalid x64 runtime function range" in state["reason"]

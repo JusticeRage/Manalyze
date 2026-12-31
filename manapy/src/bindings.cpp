@@ -929,6 +929,11 @@ PYBIND11_MODULE(_manalyze, m)
 				item["status"] = states[static_cast<unsigned>(entry.status)];
 				item["entry_offset"] = entry.entry_offset;
 				item["offset"] = entry.offset;
+				item["declared_slots"] = entry.declared_slots;
+				item["reason"] = entry.reason.empty() ? py::none() : py::cast(entry.reason);
+				item["problem_rva"] = entry.problem_rva;
+				item["problem_offset"] = entry.problem_offset;
+				item["limit_reached"] = entry.limit_reached;
 				item["records"] = entry.records;
 				result.append(item);
 			}

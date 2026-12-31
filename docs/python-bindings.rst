@@ -792,3 +792,23 @@ section layout used by the mapped image and the pefile API. These return
 ``None`` when the address cannot be mapped. ``pe.section_layouts`` exposes
 the adjusted ranges. ``pe.rva_to_offset(rva)`` retains the parser's original
 directory lookup semantics.
+
+For partial or invalid directories, inspect these additional fields in
+``directory_info``. They remain available even if earlier warnings filled the
+per-file diagnostic log.
+
+- ``records`` counts retained records. ``declared_slots`` gives the number of
+  slots advertised for export addresses, debug entries or supported runtime
+  functions when known. A slot can be padding or an unused export ordinal.
+  A retained record can have an unreadable payload.
+- ``reason`` describes the first problem recorded by an instrumented check.
+  ``problem_rva`` and ``problem_offset`` identify the affected address or field.
+  For example, a resource descriptor can point to an unbacked payload RVA.
+  The offset can identify the descriptor itself. Missing values are ``None``.
+- ``limit_reached`` records whether an instrumented parser limit was hit,
+  even when an earlier problem supplied the reason.
+
+The ``structure`` plugin includes this information in text and JSON reports.
+For a PE32 load configuration with zero internal size and a fully backed
+64-byte directory, ManaPE preserves the zero and reads through
+``SecurityCookie``. Its status is ``partial``.

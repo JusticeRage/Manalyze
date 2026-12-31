@@ -234,7 +234,11 @@ void check_directories(const mana::PE& pe, const mana::image_optional_header& op
             where += " (file offset " + hex_address(*state.offset) + ")";
         if (state.status == mana::directory_status::partial || state.status == mana::directory_status::invalid) {
             auto message = where + (state.status == mana::directory_status::partial ?
-                " was partially parsed (" + std::to_string(state.records) + " records retained)" : " could not be parsed");
+                " was partially parsed" : " could not be parsed");
+            message += " (" + std::to_string(state.records) + " records retained";
+            if (state.declared_slots)
+                message += ", " + std::to_string(*state.declared_slots) + " declared slots";
+            message += ")";
             if (!state.offset && i != IMAGE_DIRECTORY_ENTRY_SECURITY) {
                 const auto section = pe.get_section_by_rva(start);
                 if (section && start - section->get_virtual_address() >= section->get_size_of_raw_data())
@@ -246,6 +250,12 @@ void check_directories(const mana::PE& pe, const mana::image_optional_header& op
                     break;
                 }
             }
+            if (!state.reason.empty()) message += " - " + state.reason;
+            if (state.problem_rva && *state.problem_rva != start)
+                message += " at RVA " + hex_address(*state.problem_rva);
+            if (state.problem_offset && state.problem_offset != state.offset)
+                message += " at file offset " + hex_address(*state.problem_offset);
+            if (state.limit_reached) message += " (parser limit reached)";
             findings.add("Incomplete analysis", message);
         }
         if (!dir.Size && i != IMAGE_DIRECTORY_ENTRY_GLOBALPTR)

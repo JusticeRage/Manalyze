@@ -57,3 +57,18 @@ def test_structure_finding_matches_cli(repo_root, tmp_path):
     actual = m.PE.from_bytes(data).report(plugins="structure")
     assert actual["Plugins"]["structure"]["plugin_output"]["Entry point"]
     compare(actual, expected)
+
+
+@pytest.mark.skipif(not os.getenv("MANALYZE_TEST_CLI"), reason="Set MANALYZE_TEST_CLI to compare reports")
+def test_directory_issue_matches_cli(repo_root, tmp_path):
+    cli = repo_root / os.environ["MANALYZE_TEST_CLI"]
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    offset = m.PE.from_bytes(data).debug_info[0]["pointer_to_raw_data"]
+    data[offset:offset+4] = b"????"
+    path = tmp_path / "unknown-codeview.exe"
+    path.write_bytes(data)
+    expected, = json.loads(subprocess.check_output([str(cli), "-o", "json", "-p", "structure", str(path)])).values()
+    actual = m.PE.from_bytes(data).report(plugins="structure")
+    message, = actual["Plugins"]["structure"]["plugin_output"]["Incomplete analysis"]
+    assert "unrecognized CodeView signature" in message and "declared slots" in message
+    compare(actual, expected)
