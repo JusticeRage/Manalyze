@@ -603,7 +603,12 @@ Miscellaneous
 
 ``pe.get_filesize()`` returns the size of the input file in bytes.
 
-``pe.get_architecture()`` returns either ``PE::x86`` or ``PE::x64`` depending on the program's target architecture.
+``pe.get_architecture()`` returns ``PE::x86``, ``PE::x64`` or ``PE::arm64``.
+Use the optional header magic to choose between PE32 and PE32+ layouts.
+For ARM64, ``pe.get_exceptions()`` provides the function ranges and an
+``arm64`` pointer to the decoded unwind data. Packed records have a
+nonzero flag and carry their frame data directly in the runtime function
+entry. Full records share decoded data when they reference the same RVA.
 
 ``pe.rva_to_offset(std::uint64_t rva)`` translates a relative virtual address into a file offset.
 

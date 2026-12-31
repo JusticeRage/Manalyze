@@ -46,7 +46,7 @@ std::string get_authenticode_hash(const mana::PE& pe, const std::string& digest_
     // before the certificate data, only excluding two fields (Checksum and the IMAGE_DIRECTORY_ENTRY_SECURITY
     // information.
     const std::uint64_t checksum = static_cast<std::uint64_t>(dosh->e_lfanew) + sizeof(mana::pe_header) + 0x40;
-    const auto security = checksum + 4 + (pe.get_architecture() == mana::PE::x64 ? 0x4C : 0x3C);
+    const auto security = checksum + 4 + (ioh->Magic == 0x20b ? 0x4C : 0x3C);
     const auto certificate = ioh->directories[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress;
     if (certificate < security + 8 || certificate > pe.get_filesize()) {
         return "";

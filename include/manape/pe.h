@@ -23,6 +23,7 @@
 #include <sstream>
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <string>
 #include <mutex>
 #include <vector>
@@ -96,10 +97,34 @@ struct unwind_info {
     std::optional<std::uint32_t> handler, chained_begin, chained_end, chained_unwind;
 };
 
+struct arm64_unwind_code {
+    std::uint16_t index; // Byte index in the unwind stream.
+    std::uint8_t size;
+    const char* operation;
+    std::optional<std::uint32_t> allocation; // Bytes for alloc_s, alloc_m and alloc_l.
+};
+
+struct arm64_unwind_info {
+    std::uint64_t offset = 0; // Packed word in .pdata or header in .xdata.
+    std::uint32_t length = 0; // Bytes.
+    std::uint8_t flag = 0; // 0 = full, 1 = packed, 2 = packed fragment.
+    std::uint8_t integer_registers = 0, float_registers = 0, chain_return = 0;
+    bool homes_parameters = false;
+    std::uint32_t frame_size = 0;
+    std::optional<std::uint32_t> handler, single_epilog_index;
+    // Pairs of function-relative byte offset and unwind byte index.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> epilogs;
+    std::vector<std::uint8_t> bytecode;
+    std::vector<arm64_unwind_code> codes;
+};
+
 struct runtime_function {
     std::uint64_t offset;
     std::uint32_t begin, end, unwind_rva;
     std::shared_ptr<const unwind_info> unwind;
+    std::shared_ptr<const arm64_unwind_info> arm64;
+    std::uint32_t unwind_data() const { return arm64 && arm64->flag ? packed_data : unwind_rva; }
+    std::uint32_t packed_data = 0;
 };
 
 struct relocation_entry {
@@ -368,12 +393,12 @@ public:
 		return (_initialized) ? std::make_shared<std::vector<pImportedLibrary> >(_imports) : shared_imports();
 	}
 
-	enum PE_ARCHITECTURE { x86, x64 };
+	enum PE_ARCHITECTURE { x86, x64, arm64 };
 
 	/**
 	 *	@brief	Returns the architecture of the executable.
 	 *
-	 *	@return	Either x86 or x64.
+	 *	@return	x86, x64 or arm64.
 	 */
 	DECLSPEC PE_ARCHITECTURE get_architecture() const;
 

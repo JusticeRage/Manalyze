@@ -445,7 +445,8 @@ std::uint64_t PE::get_filesize() const {
 // ----------------------------------------------------------------------------
 
 PE::PE_ARCHITECTURE PE::get_architecture() const {
-	return (_ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32+") ? PE::x64 : PE::x86);
+	if (!_ioh || _ioh->Magic != nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32+")) return PE::x86;
+	return _h_pe && _h_pe->Machine == 0xaa64 ? PE::arm64 : PE::x64;
 }
 
 // ----------------------------------------------------------------------------
@@ -1350,7 +1351,8 @@ bool PE::_parse_directories(detail::WorkBudget& rich_budget,
 	finish(IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, _config.has_value(), !_config);
 	finish(IMAGE_DIRECTORY_ENTRY_SECURITY, _certificates.size());
 	finish(IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT, _bound_imports.size());
-	if (_h_pe && _h_pe->Machine == 0x8664) finish(IMAGE_DIRECTORY_ENTRY_EXCEPTION, _exceptions.size());
+	if (_h_pe && (_h_pe->Machine == 0x8664 || _h_pe->Machine == 0xaa64))
+		finish(IMAGE_DIRECTORY_ENTRY_EXCEPTION, _exceptions.size());
 	_diagnostic_code = "rich";
 	_parse_rich_header(rich_budget, stats);
 	return true;

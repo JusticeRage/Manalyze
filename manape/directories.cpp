@@ -118,6 +118,111 @@ bool decode_fixups(const Bytes& data, std::uint64_t base, size_t pos, dynamic_re
 struct Region {
     std::uint64_t offset = 0, size = 0;
 };
+
+// Windows ARM64 unwind instructions use variable-length, most-significant-byte-first
+// encodings even though the .xdata header and epilog scopes are little endian.
+bool decode_arm64_codes(arm64_unwind_info& info)
+{
+    const auto& bytes = info.bytecode;
+    // Stop after the last referenced sequence so word padding is never decoded.
+    auto last_start = info.single_epilog_index.value_or(0);
+    for (const auto& scope : info.epilogs) last_start = std::max(last_start, scope.second);
+    for (size_t i = 0; i < bytes.size();) {
+        const auto op = bytes[i];
+        const unsigned size = op < 0xc0 ? 1 : op < 0xe0 ? 2 : op == 0xe0 ? 4 :
+                              op == 0xe2 ? 2 : op == 0xe7 ? 3 : 1;
+        if (size > bytes.size() - i) return false;
+        const char* name;
+        std::optional<std::uint32_t> allocation;
+        if (op < 0x20) {
+            name = "alloc_s";
+            allocation = op * 16;
+        } else if (op < 0x40) name = "save_r19r20_x";
+        else if (op < 0x80) name = "save_fplr";
+        else if (op < 0xc0) name = "save_fplr_x";
+        else if (op < 0xc8) {
+            name = "alloc_m";
+            allocation = ((op & 7) * 256 + bytes[i+1]) * 16;
+        } else if (op < 0xd4) {
+            static const char* const saves[] = {"save_regp", "save_regp_x", "save_reg"};
+            name = saves[(op - 0xc8) / 4];
+        } else if (op < 0xde) {
+            static const char* const saves[] = {"save_reg_x", "save_lrpair", "save_fregp", "save_fregp_x", "save_freg"};
+            name = saves[(op - 0xd4) / 2];
+        } else if (op == 0xde) name = "save_freg_x";
+        else if (op == 0xdf) name = "alloc_z";
+        else if (op == 0xe0) {
+            name = "alloc_l";
+            allocation = (bytes[i+1] * 65536 + bytes[i+2] * 256 + bytes[i+3]) * 16;
+        } else if (op == 0xe7) {
+            if (bytes[i+1] & 0x80) return false;
+            static const char* const saves[] = {"save_any_xreg", "save_any_dreg", "save_any_qreg"};
+            const auto type = bytes[i+2] >> 6;
+            if (type < 3) name = saves[type];
+            else if (!(bytes[i+1] & 0x10)) name = "save_zreg";
+            else name = (bytes[i+1] & 15) ? "save_preg" : "save_vg_sm";
+        } else if (op <= 0xec) {
+            static const char* const ops[] = {"set_fp", "add_fp", "nop", "end", "end_c", "save_next",
+                nullptr, "trap_frame", "machine_frame", "context", "ec_context", "clear_unwound_to_call"};
+            name = ops[op - 0xe1];
+        } else if (op == 0xfc) name = "pac_sign_lr";
+        else return false;
+        info.codes.push_back({static_cast<std::uint16_t>(i), static_cast<std::uint8_t>(size), name, allocation});
+        i += size;
+        if (op == 0xe4 && i > last_start) break;
+    }
+    if (info.codes.empty() || bytes[info.codes.back().index] != 0xe4) return false;
+    auto valid_index = [&](std::uint32_t index) {
+        const auto it = std::lower_bound(info.codes.begin(), info.codes.end(), index,
+            [](const arm64_unwind_code& code, std::uint32_t value) { return code.index < value; });
+        return it != info.codes.end() && it->index == index;
+    };
+    if (info.single_epilog_index && !valid_index(*info.single_epilog_index)) return false;
+    for (const auto& scope : info.epilogs) if (!valid_index(scope.second)) return false;
+    return true;
+}
+
+std::shared_ptr<const arm64_unwind_info> arm64_xdata(const PE& pe, Region region, size_t& budget)
+{
+    if (region.size < 4 || budget < 4) return {};
+    auto header = pe.get_bytes_at_offset(region.offset, std::min<std::uint64_t>(region.size, 8));
+    if (!header || header->size() < 4) return {};
+    const auto word = read<std::uint32_t>(*header, 0);
+    if ((word >> 18) & 3) return {}; // Only version zero is defined.
+    const bool handler = word & (1u << 20), single = word & (1u << 21);
+    size_t count = (word >> 22) & 31, words = word >> 27;
+    size_t pos = 4;
+    if (!count && !words) {
+        if (header->size() < 8) return {};
+        const auto extended = read<std::uint32_t>(*header, 4);
+        if (extended >> 24) return {};
+        count = extended & 0xffff;
+        words = (extended >> 16) & 255;
+        pos += 4;
+    }
+    const size_t scopes = single ? 0 : count;
+    const size_t total = pos + scopes * 4 + words * 4 + (handler ? 4 : 0);
+    const size_t cost = total + scopes * 8 + words * 4 * sizeof(arm64_unwind_code);
+    if (!words || total > region.size || cost > budget) return {};
+    budget -= cost;
+    const auto data = pe.get_bytes_at_offset(region.offset, total);
+    if (!data || data->size() != total) return {};
+    auto info = std::make_shared<arm64_unwind_info>();
+    info->offset = region.offset;
+    info->length = (word & 0x3ffff) * 4;
+    if (single) info->single_epilog_index = static_cast<std::uint32_t>(count);
+    for (size_t n = 0; n < scopes; ++n, pos += 4) {
+        const auto scope = read<std::uint32_t>(*data, pos);
+        const auto start = (scope & 0x3ffff) * 4;
+        if ((scope & 0x3c0000) || start >= info->length) return {};
+        info->epilogs.emplace_back(start, scope >> 22);
+    }
+    info->bytecode.assign(data->begin() + pos, data->begin() + pos + words * 4);
+    if (handler) info->handler = read<std::uint32_t>(*data, pos + words * 4);
+    if (!decode_arm64_codes(*info)) return {};
+    return info;
+}
+
 }
 
 std::vector<relocation_block> PE::read_relocation_blocks(std::uint64_t offset,
@@ -314,6 +419,56 @@ void PE::_parse_extended_directories()
                 }
                 entry.unwind = it->second;
             }
+            _exceptions.push_back(entry);
+        }
+    }
+
+    if (_h_pe->Machine == 0xaa64 && functions.size) {
+        constexpr size_t max_bytes = 262144 * 8;
+        size_t budget = 32 * 1024 * 1024;
+        std::map<std::uint32_t, std::shared_ptr<const arm64_unwind_info>> cache;
+        if (functions.size % 8 || functions.size > max_bytes) {
+            PRINT_WARNING << "Partial ARM64 runtime function table" << std::endl;
+        }
+        const auto bytes = get_bytes_at_offset(functions.offset, std::min<std::uint64_t>(functions.size, max_bytes));
+        bool warned = false;
+        for (size_t pos = 0; bytes && pos + 8 <= bytes->size(); pos += 8) {
+            const auto begin = read<std::uint32_t>(*bytes, pos);
+            const auto data = read<std::uint32_t>(*bytes, pos + 4);
+            if (!begin && !data) continue;
+            const auto flag = data & 3;
+            runtime_function entry{};
+            entry.offset = functions.offset + pos;
+            entry.begin = begin;
+            if (flag == 1 || flag == 2) {
+                auto info = std::make_shared<arm64_unwind_info>();
+                info->offset = entry.offset + 4;
+                info->flag = flag;
+                info->length = ((data >> 2) & 0x7ff) * 4;
+                const auto fp = (data >> 13) & 7;
+                info->float_registers = fp ? fp + 1 : 0;
+                info->integer_registers = (data >> 16) & 15;
+                info->homes_parameters = data & (1u << 20);
+                info->chain_return = (data >> 21) & 3;
+                info->frame_size = (data >> 23) * 16;
+                entry.packed_data = data;
+                if (info->integer_registers <= 10) entry.arm64 = info;
+            } else if (!flag && data && data < opt.SizeOfImage) {
+                auto [it, fresh] = cache.try_emplace(data);
+                if (fresh) it->second = arm64_xdata(*this, locate(data), budget);
+                entry.arm64 = it->second;
+                entry.unwind_rva = data;
+            }
+            if (!entry.arm64 || !entry.arm64->length || (begin & 3) || begin >= opt.SizeOfImage ||
+                entry.arm64->length > opt.SizeOfImage - begin) {
+                if (!warned) {
+                    PRINT_WARNING << "Skipping invalid ARM64 runtime function or unwind data at file offset "
+                                  << entry.offset << std::endl;
+                    warned = true;
+                }
+                continue;
+            }
+            entry.end = begin + entry.arm64->length;
             _exceptions.push_back(entry);
         }
     }

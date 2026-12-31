@@ -125,6 +125,7 @@ const flag_dict MACHINE_TYPES =
         {"IMAGE_FILE_MACHINE_SH3E",              0x01a4},
         {"IMAGE_FILE_MACHINE_SH4",               0x01a6},
         {"IMAGE_FILE_MACHINE_SH5",               0x01a8},
+        {"IMAGE_FILE_MACHINE_ARM64",             0xaa64},
         {"IMAGE_FILE_MACHINE_ARM",               0x01c0},
         {"IMAGE_FILE_MACHINE_THUMB",             0x01c2},
         {"IMAGE_FILE_MACHINE_AM33",              0x01d3},

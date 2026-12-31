@@ -1477,6 +1477,42 @@ BOOST_AUTO_TEST_CASE(runtime_functions_and_diagnostics)
     BOOST_CHECK(image.get_warnings().empty());
 }
 
+BOOST_AUTO_TEST_CASE(arm64_runtime_functions)
+{
+    mana::PE image("testfiles/manatest3.exe");
+    auto bytes = read_binary_file("testfiles/manatest3.exe");
+    write_u16(bytes, image.get_dos_header()->e_lfanew + 4, 0xaa64);
+    const auto& directory = image.get_directory_info()[3];
+    const auto pos = *directory.offset;
+    write_u32(bytes, *directory.entry_offset + 4, 32);
+    write_u32(bytes, pos, 0x1000);
+    write_u32(bytes, pos + 4, 1 | (8 << 2) | (2 << 13) | (4 << 16) | (5 << 23));
+    write_u32(bytes, pos + 8, 0x1020);
+    write_u32(bytes, pos + 12, 3); // Reserved flag. Continue to the shared .xdata.
+    const auto xdata = image.get_image_optional_header()->directories[3].VirtualAddress + 32;
+    for (unsigned i = 0; i < 2; ++i) {
+        write_u32(bytes, pos + 16 + 8*i, 0x1040 + i*32);
+        write_u32(bytes, pos + 20 + 8*i, xdata);
+    }
+    write_u32(bytes, pos + 32, 8 | (1 << 21) | (1 << 27));
+    write_u32(bytes, pos + 36, 0xe3e4afc0); // alloc_m 2800, end, padding
+    ErrorCapture errors;
+    auto parsed = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "arm64.exe");
+    BOOST_REQUIRE(parsed && parsed->is_valid());
+    const auto& entries = parsed->get_exceptions();
+    BOOST_REQUIRE_EQUAL(entries.size(), 3u);
+    BOOST_REQUIRE(entries[0].arm64);
+    BOOST_CHECK_EQUAL(entries[0].end, 0x1020u);
+    BOOST_CHECK_EQUAL(entries[0].arm64->float_registers, 3);
+    BOOST_CHECK_EQUAL(entries[0].arm64->integer_registers, 4);
+    BOOST_CHECK_EQUAL(entries[0].arm64->frame_size, 80u);
+    BOOST_REQUIRE(entries[1].arm64);
+    BOOST_CHECK(entries[1].arm64 == entries[2].arm64);
+    BOOST_REQUIRE_EQUAL(entries[1].arm64->codes.size(), 2u);
+    BOOST_CHECK(entries[1].arm64->codes[0].allocation == 2800u);
+    BOOST_CHECK(parsed->get_directory_info()[3].status == mana::directory_status::partial);
+}
+
 BOOST_AUTO_TEST_CASE(bound_import_directory)
 {
     auto bytes = read_binary_file("testfiles/manatest.exe");
