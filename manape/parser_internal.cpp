@@ -554,6 +554,7 @@ ImportParseResult parse_imports(const ImageView& image,
 			break;
 		}
 
+		descriptor.FileOffset = span->file_offset;
 		descriptors.push_back(descriptor);
 		cursor += descriptor_size;
 		remaining -= descriptor_size;
@@ -623,6 +624,7 @@ TlsParseResult parse_tls(const ImageView& image,
 	}
 
 	image_tls_directory tls{};
+	tls.FileOffset = root->file_offset;
 	if (pe32_plus) {
 		tls.StartAddressOfRawData = decode_u64(bytes.data());
 		tls.EndAddressOfRawData = decode_u64(bytes.data() + 8);

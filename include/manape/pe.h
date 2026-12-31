@@ -294,6 +294,12 @@ public:
 			shared_debug_info();
 	}
 
+	// Explicit ranges use file offsets, just like parse_version_info.
+	DECLSPEC std::vector<relocation_block> read_relocation_blocks(std::uint64_t offset,
+		std::uint32_t size, unsigned width, bool& complete) const;
+	DECLSPEC std::vector<std::uint32_t> read_relocation_entries(std::uint64_t offset,
+		std::uint32_t size, unsigned width) const;
+
 	DECLSPEC shared_relocations get_relocations() const {
 		return _initialized ? std::make_shared<std::vector<pimage_base_relocation> >(_relocations) :
 			shared_relocations();

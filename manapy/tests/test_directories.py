@@ -455,3 +455,19 @@ def test_runtime_function_ranges_skip_padding_and_continue():
     assert len(parsed.native.exceptions) == len(records) - 3
     assert parsed.DIRECTORY_ENTRY_EXCEPTION[0].struct.get_file_offset() == pos + 36
     assert sum("invalid x64 runtime function ranges" in w for w in parsed.get_warnings()) == 1
+
+
+def test_native_offsets_and_relocation_ranges():
+    pe = pefile.PE(X64)
+    for index, offset in ((1, pe.native.imports[0].image_import_descriptor.offset),
+                          (9, pe.native.tls["offset"]), (10, pe.native.load_config["offset"])):
+        assert offset == pe.get_offset_from_rva(directory(pe, index)[0])
+    rva, size = directory(pe, 5)
+    native = pe.native.relocations[0]
+    block = pe.DIRECTORY_ENTRY_BASERELOC[0]
+    assert block.struct.get_file_offset() == native["offset"] == pe.get_offset_from_rva(rva)
+    assert [entry.struct.Data for entry in block.entries] == native["types_offsets"]
+    words = pe.parse_relocations(rva + 8, native["page_rva"], native["block_size"] - 8)
+    assert [entry.rva for entry in words] == [entry.rva for entry in block.entries]
+    assert pe.parse_image_base_relocation_list(rva, size - 1) is not None
+    assert any("Incomplete relocation" in w for w in pe.get_warnings())

@@ -120,6 +120,31 @@ struct Region {
 };
 }
 
+std::vector<relocation_block> PE::read_relocation_blocks(std::uint64_t offset,
+    std::uint32_t size, unsigned width, bool& complete) const
+{
+    std::vector<relocation_block> blocks;
+    complete = size == 0;
+    if (!size || (width != 2 && width != 4)) return blocks;
+    auto bytes = get_bytes_at_offset(offset, std::min<std::uint32_t>(size, 262144 * width));
+    if (bytes) {
+        complete = decode_blocks(*bytes, offset, 0, bytes->size(), width, blocks) && bytes->size() == size;
+    }
+    return blocks;
+}
+
+std::vector<std::uint32_t> PE::read_relocation_entries(std::uint64_t offset,
+    std::uint32_t size, unsigned width) const
+{
+    std::vector<std::uint32_t> values;
+    if (!size || (width != 2 && width != 4)) return values;
+    auto bytes = get_bytes_at_offset(offset, std::min<std::uint32_t>(size, 65536 * width));
+    if (!bytes) return values;
+    for (size_t i = 0; i + width <= bytes->size(); i += width)
+        values.push_back(width == 4 ? read<std::uint32_t>(*bytes, i) : read<std::uint16_t>(*bytes, i));
+    return values;
+}
+
 shared_bytes PE::get_memory_mapped_image(std::uint32_t max_address) const
 {
     if (!_initialized || !_ioh) return nullptr;

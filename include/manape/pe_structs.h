@@ -134,6 +134,7 @@ typedef struct image_import_descriptor_t
 	std::uint32_t ForwarderChain;
 	std::uint32_t	Name;
 	std::uint32_t FirstThunk;
+	std::uint64_t FileOffset = 0;
 } image_import_descriptor;
 typedef std::shared_ptr<image_import_descriptor> pimage_import_descriptor;
 
@@ -168,6 +169,7 @@ typedef struct image_export_directory_t
 	std::uint32_t AddressOfNames;
 	std::uint32_t AddressOfNameOrdinals;
 	std::string		NameStr; // Non-standard!
+	std::uint64_t FileOffset = 0;
 } image_export_directory;
 typedef std::shared_ptr<image_export_directory> pexport_image_directory;
 
@@ -393,6 +395,7 @@ typedef struct image_base_relocation_t
 	std::uint32_t					PageRVA;
 	std::uint32_t					BlockSize;
 	std::vector<std::uint16_t>	TypesOffsets; // Non-standard!
+	std::uint64_t FileOffset = 0;
 } image_base_relocation;
 typedef std::shared_ptr<image_base_relocation_t> pimage_base_relocation;
 
@@ -418,6 +421,7 @@ typedef struct image_tls_directory_t
 	std::uint32_t					SizeOfZeroFill;
 	std::uint32_t					Characteristics;
 	std::vector<std::uint64_t>	Callbacks;	// Non-standard!
+	std::uint64_t FileOffset = 0;
 } image_tls_directory;
 
 // ----------------------------------------------------------------------------
@@ -428,6 +432,7 @@ typedef struct win_certificate_t
 	std::uint16_t				Revision;
 	std::uint16_t				CertificateType;
 	std::vector<std::uint8_t>	Certificate;
+	std::uint64_t FileOffset = 0;
 } win_certificate;
 typedef std::shared_ptr<win_certificate> pwin_certificate;
 
@@ -495,6 +500,7 @@ typedef struct image_load_config_directory_t
 	std::uint64_t CastGuardOsDeterminedFailureMode;
 	std::uint64_t GuardMemcpyFunctionPointer;
 	std::uint32_t ParsedSize;
+	std::uint64_t FileOffset = 0;
 } image_load_config_directory;
 
 // ----------------------------------------------------------------------------

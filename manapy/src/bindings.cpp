@@ -271,6 +271,7 @@ py::dict to_dict(const mana::debug_directory_entry& e)
 py::dict to_dict(const mana::image_base_relocation& r)
 {
 	py::dict d;
+	d["offset"] = r.FileOffset;
 	d["page_rva"] = r.PageRVA;
 	d["block_size"] = r.BlockSize;
 	d["types_offsets"] = r.TypesOffsets;
@@ -280,6 +281,7 @@ py::dict to_dict(const mana::image_base_relocation& r)
 py::dict to_dict(const mana::image_tls_directory& t)
 {
 	py::dict d;
+	d["offset"] = t.FileOffset;
 	d["start_address_of_raw_data"] = t.StartAddressOfRawData;
 	d["end_address_of_raw_data"] = t.EndAddressOfRawData;
 	d["address_of_index"] = t.AddressOfIndex;
@@ -295,6 +297,7 @@ py::dict to_dict(const mana::win_certificate& c)
 	py::dict d;
 	d["length"] = c.Length;
 	d["revision"] = c.Revision;
+	d["offset"] = c.FileOffset;
 	d["certificate_type"] = c.CertificateType;
 	d["certificate"] = bytes_from_vector(c.Certificate);
 	return d;
@@ -314,6 +317,7 @@ py::dict to_dict(const mana::image_load_config_directory& c)
 {
 	py::dict d;
 	d["size"] = c.Size;
+	d["offset"] = c.FileOffset;
 	d["parsed_size"] = c.ParsedSize;
 	d["time_date_stamp"] = c.TimeDateStamp;
 	d["major_version"] = c.MajorVersion;
@@ -605,6 +609,7 @@ PYBIND11_MODULE(_manalyze, m)
 		.value("DELAY_LOADED", mana::ImportedLibrary::LOAD_TYPE::DELAY_LOADED);
 
 	py::class_<mana::image_import_descriptor, mana::pimage_import_descriptor>(m, "ImageImportDescriptor")
+		.def_readonly("offset", &mana::image_import_descriptor::FileOffset)
 		.def_readonly("original_first_thunk", &mana::image_import_descriptor::OriginalFirstThunk)
 		.def_readonly("time_date_stamp", &mana::image_import_descriptor::TimeDateStamp)
 		.def_readonly("forwarder_chain", &mana::image_import_descriptor::ForwarderChain)
@@ -818,6 +823,11 @@ PYBIND11_MODULE(_manalyze, m)
 		                         const std::optional<std::string>& dll_regex, bool case_sensitive) {
 			return string_list(pe.find_imports(func_regex, dll_regex, case_sensitive));
 		}, py::arg("function_regex"), py::arg("dll_regex") = py::none(), py::arg("case_sensitive") = false)
+		.def_property_readonly("export_directory_offset", [](const mana::PE& pe) -> py::object {
+			const auto& dir = pe.get_export_directory();
+			if (!dir) return py::none();
+			return py::int_(dir->FileOffset);
+		})
 		.def_property_readonly("has_export_directory", [](const mana::PE& pe) {
 			return pe.get_export_directory().has_value();
 		})
@@ -902,6 +912,14 @@ PYBIND11_MODULE(_manalyze, m)
 			}
 			return out;
 		})
+		.def("read_relocation_entries", &mana::PE::read_relocation_entries,
+			py::arg("offset"), py::arg("size"), py::arg("width") = 2)
+		.def("read_relocation_blocks", [](const mana::PE& pe, std::uint64_t offset, std::uint32_t size,
+			unsigned width) {
+			bool complete;
+			auto blocks = pe.read_relocation_blocks(offset, size, width, complete);
+			return py::make_tuple(relocation_blocks(blocks, 0), complete);
+		}, py::arg("offset"), py::arg("size"), py::arg("width") = 2)
 		.def_property_readonly("relocations", [](const mana::PE& pe) {
 			py::list out;
 			auto relocations = pe.get_relocations();

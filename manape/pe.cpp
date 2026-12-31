@@ -1316,7 +1316,8 @@ bool PE::_parse_exports()
 		return false;
 	}
 
-    _ied = ied;
+	ied.FileOffset = rva_to_offset(_ioh->directories[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
+	_ied = ied;
 
 	if (_ied->Characteristics != 0) {
 		PRINT_WARNING << "IMAGE_EXPORT_DIRECTORY field Characteristics is reserved and should be 0!"
@@ -1502,6 +1503,9 @@ bool PE::_parse_relocations()
 			return false;
 		}
 		pimage_base_relocation reloc = std::make_shared<image_base_relocation>();
+		const auto position = ftell(_file_handle.get());
+		if (position < 0) return false;
+		reloc->FileOffset = static_cast<std::uint64_t>(position);
 		memset(reloc.get(), 0, header_size);
 		if (header_size != fread(reloc.get(), 1, header_size, _file_handle.get()) || reloc->BlockSize > remaining_size)
 		{
@@ -1754,6 +1758,7 @@ bool PE::_parse_config()
 		}
 	}
 
+	config.FileOffset = root_offset;
 	config.ParsedSize = static_cast<std::uint32_t>(read_bytes);
 	_config = config;
 	return true;
@@ -1813,6 +1818,7 @@ bool PE::_parse_certificates()
 
 		const std::uint64_t certificate_start = directory.Size - remaining_bytes;
 		const std::uint64_t file_offset = directory_offset + certificate_start;
+		cert->FileOffset = file_offset;
 		const std::uint64_t padding = (8 - (cert->Length % 8)) % 8;
 		const std::uint64_t consumed = static_cast<std::uint64_t>(cert->Length) + padding;
 		if (cert->Length < header_size || consumed > remaining_bytes ||

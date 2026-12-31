@@ -665,12 +665,10 @@ class PE:
     def _imports(self, dllnames_only=False):
         libraries = []
         layout = "I:OriginalFirstThunk|Characteristics I:TimeDateStamp I:ForwarderChain I:Name I:FirstThunk"
-        pos = self._directory_offset(1)
         for lib in self.native.imports:
             if lib.type == ImportLoadType.DELAY_LOADED:
                 continue
-            desc = Structure("IMAGE_IMPORT_DESCRIPTOR", pos, layout, self._data)
-            pos += desc.sizeof()
+            desc = Structure("IMAGE_IMPORT_DESCRIPTOR", lib.image_import_descriptor.offset, layout, self._data)
             entries = [] if dllnames_only else self._import_entries(lib, desc.FirstThunk)
             if dllnames_only or entries:
                 libraries.append(self._library(lib.name.encode(), desc, entries))
@@ -693,7 +691,7 @@ class PE:
     def _exports(self, forwarded_only=False):
         if not self.native.has_export_directory:
             return None
-        desc = Structure("IMAGE_EXPORT_DIRECTORY", self._directory_offset(0),
+        desc = Structure("IMAGE_EXPORT_DIRECTORY", self.native.export_directory_offset,
                          "I:Characteristics I:TimeDateStamp H:MajorVersion H:MinorVersion I:Name "
                          "I:Base I:NumberOfFunctions I:NumberOfNames I:AddressOfFunctions "
                          "I:AddressOfNames I:AddressOfNameOrdinals", self._data)
@@ -892,58 +890,35 @@ class PE:
     def parse_relocations(self, data_rva, rva, size):
         return self.parse_relocations_with_format(data_rva, rva, size, None)
 
-    def parse_relocations_with_format(self, data_rva, rva, size, format):
+    @staticmethod
+    def _relocation_width(format):
         width = struct.calcsize("<" + format[1][0].split(":")[0]) if format else 2
         if width not in (2, 4):
             raise ValueError("Expected 16 or 32 bit relocation entries")
+        return width
+
+    def parse_relocations_with_format(self, data_rva, rva, size, format):
+        width = self._relocation_width(format)
         offset = self.get_offset_from_rva(data_rva)
-        data = self.get_data(data_rva, min(size, 65536*width))
-        entries = []
-        for pos in range(0, len(data) - width + 1, width):
-            value = int.from_bytes(data[pos:pos+width], "little")
-            if format:
-                shift = 0
-                fields = {}
-                for spec in format[1]:
-                    bits, name = spec.split(",")
-                    count = int(bits.split(":")[1])
-                    if count <= 0 or count + shift > 8*width:
-                        raise ValueError("Invalid relocation bit field")
-                    fields[name] = (0, (value >> shift) & ((1 << count) - 1))
-                    shift += count
-                desc = Structure._record(format[0], offset + pos, width, fields)
-                entry = _View(struct=desc, base_rva=rva, rva=rva + desc.PageRelativeOffset)
-            else:
-                desc = Structure._record("IMAGE_BASE_RELOCATION_ENTRY", offset + pos, 2, {"Data": (0, value)})
-                entry = _View(struct=desc, type=value >> 12, base_rva=rva, rva=rva + (value & 4095))
-            entries.append(entry)
-        return entries
+        values = self.native.read_relocation_entries(offset, size, width)
+        return self._relocation_entries(offset, rva, values, format)
 
     def parse_image_base_relocation_list(self, rva, size, fmt=None):
-        blocks = []
-        end = rva + size
-        remaining = 262144
-        while rva + 8 <= end and remaining > 0:
-            desc = Structure("IMAGE_BASE_RELOCATION", self.get_offset_from_rva(rva),
-                             "I:VirtualAddress I:SizeOfBlock", self._data)
-            if not 8 <= desc.SizeOfBlock <= end - rva:
-                self._warn(f"Invalid relocation block at {rva:#x}")
-                break
-            entries = self.parse_relocations_with_format(rva + 8, desc.VirtualAddress,
-                                                        min(desc.SizeOfBlock - 8, remaining*2), fmt) if desc.SizeOfBlock > 8 else []
-            blocks.append(_View(struct=desc, entries=entries))
-            remaining -= 1 + len(entries)
-            rva += desc.SizeOfBlock
-        if remaining <= 0 and rva < end:
-            self._warn("Relocation view limit reached")
-        return blocks
+        directory = self.OPTIONAL_HEADER.DATA_DIRECTORY
+        if not fmt and len(directory) > 5 and (rva, size) == (directory[5].VirtualAddress, directory[5].Size):
+            return self._relocations()
+        blocks, complete = self.native.read_relocation_blocks(
+            self.get_offset_from_rva(rva), size, self._relocation_width(fmt))
+        if not complete:
+            self._warn(f"Incomplete relocation range at {rva:#x}")
+        return self._native_blocks(blocks, fmt)
 
     def parse_relocations_directory(self, rva, size):
         return self.parse_image_base_relocation_list(rva, size)
 
     def _relocations(self):
-        directory = self.OPTIONAL_HEADER.DATA_DIRECTORY[5]
-        return self.parse_relocations_directory(directory.VirtualAddress, directory.Size)
+        return self._native_blocks((b["offset"], b["page_rva"], b["block_size"], b["types_offsets"])
+                                   for b in self.native.relocations)
 
     def has_dynamic_relocs(self):
         return bool(getattr(getattr(self, "DIRECTORY_ENTRY_LOAD_CONFIG", None), "dynamic_relocations", None))
@@ -989,24 +964,42 @@ class PE:
                 return self._function_overrides(record)
         return [], []
 
-    @staticmethod
-    def _native_blocks(records, fmt=None):
+    @classmethod
+    def _relocation_entries(cls, offset, page, values, fmt=None):
+        width = cls._relocation_width(fmt)
+        entries = []
+        for i, value in enumerate(values):
+            pos = offset + i*width
+            if fmt:
+                # A caller-defined layout names the fields of a native word.
+                fields, shift = {}, 0
+                for index, spec in enumerate(fmt[1]):
+                    bits, name = spec.split(",")
+                    count = int(bits.split(":")[1])
+                    if count <= 0 or count + shift > 8*width:
+                        raise ValueError("Invalid relocation bit field")
+                    field = value[index] if isinstance(value, tuple) else (value >> shift) & ((1 << count) - 1)
+                    fields[name] = (0, field)
+                    shift += count
+                item = Structure._record(fmt[0], pos, width, fields)
+                entries.append(_View(struct=item, base_rva=page, rva=page + item.PageRelativeOffset))
+            else:
+                item = Structure._record("IMAGE_BASE_RELOCATION_ENTRY", pos, 2, {"Data": (0, value)})
+                entries.append(_View(struct=item, base_rva=page, rva=page + (value & 4095), type=value >> 12))
+        return entries
+
+    @classmethod
+    def _native_blocks(cls, records, fmt=None):
         blocks = []
-        width = 4 if fmt and fmt[1][0].startswith("I:") else 2
+        remaining = 262144
         for offset, page, size, values in records:
+            if remaining <= 0:
+                break
             desc = Structure._record("IMAGE_BASE_RELOCATION", offset, 8,
                                      {"VirtualAddress": (0, page), "SizeOfBlock": (4, size)})
-            entries = []
-            for i, value in enumerate(values):
-                pos = offset + 8 + i*width
-                if fmt:
-                    fields = {spec.split(",")[1]: (0, v) for spec, v in zip(fmt[1], value)}
-                    item = Structure._record(fmt[0], pos, width, fields)
-                    entries.append(_View(struct=item, base_rva=page, rva=page + item.PageRelativeOffset))
-                else:
-                    item = Structure._record("IMAGE_BASE_RELOCATION_ENTRY", pos, 2, {"Data": (0, value)})
-                    entries.append(_View(struct=item, base_rva=page, rva=page + (value & 4095), type=value >> 12))
+            entries = cls._relocation_entries(offset + 8, page, values[:remaining], fmt)
             blocks.append(_View(struct=desc, entries=entries))
+            remaining -= 1 + len(entries)
         return blocks
 
     def _function_overrides(self, record):
@@ -1212,7 +1205,7 @@ class PE:
             "SizeOfZeroFill": (4*width, tls["size_of_zero_fill"]),
             "Characteristics": (4*width+4, tls["characteristics"]),
         }
-        return _View(struct=Structure._record("IMAGE_TLS_DIRECTORY", self._directory_offset(9), 4*width+8, fields))
+        return _View(struct=Structure._record("IMAGE_TLS_DIRECTORY", tls["offset"], 4*width+8, fields))
 
     def _load_config(self):
         config = self.native.load_config
@@ -1237,7 +1230,7 @@ class PE:
         {ptr}:GuardEHContinuationCount {ptr}:GuardXFGCheckFunctionPointer {ptr}:GuardXFGDispatchFunctionPointer
         {ptr}:GuardXFGTableDispatchFunctionPointer {ptr}:CastGuardOsDeterminedFailureMode {ptr}:GuardMemcpyFunctionPointer
         """
-        pos = self._directory_offset(10)
+        pos = config["offset"]
         available = config["parsed_size"]
         fields = []
         for field in layout.split():
