@@ -1,0 +1,110 @@
+"""The structure plugin reports layout evidence independently of packer heuristics."""
+import struct
+from pathlib import Path
+
+import pytest
+
+import manalyze as m
+from manalyze import pefile
+
+
+@pytest.fixture
+def image():
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    return data, pefile.PE(data=data, fast_load=True)
+
+
+def put(data, header, field, value):
+    struct.pack_into("<I", data, header.get_field_absolute_offset(field), value)
+
+
+def finding(data, level=m.ThreatLevel.NO_OPINION):
+    result, = m.PE.from_bytes(data).analyze("structure")
+    assert result.verdict == level
+    return result.information
+
+
+def test_no_findings_for_normal_layout_or_zero_filled_data(image):
+    data, pe = image
+    assert pe.analyze("structure") == []
+    put(data, pe.sections[2], "SizeOfRawData", 0)
+    put(data, pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0)
+    assert m.PE.from_bytes(data).analyze("structure") == []
+
+
+def test_entry_point_in_zero_fill_requires_both_permissions_to_escalate(image):
+    data, pe = image
+    section = pe.sections[2]
+    put(data, pe.OPTIONAL_HEADER, "AddressOfEntryPoint", section.VirtualAddress + section.SizeOfRawData)
+    assert "zero-filled" in finding(data)["Entry point"][0]
+    put(data, section, "Characteristics", section.Characteristics | 0x20000000)
+    message = finding(data, m.ThreatLevel.SUSPICIOUS)["Entry point"][0]
+    assert "0x5200" in message and "writable and executable" in message
+
+
+def test_entry_point_in_unmapped_gap(image):
+    data, pe = image
+    put(data, pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0x2FFF)
+    assert "outside all sections" in finding(data)["Entry point"][0]
+
+
+def test_overlaps_only_escalate_for_conflicting_entry_bytes(image):
+    data, pe = image
+    first, other = pe.sections[0], pe.sections[5]
+    put(data, other, "PointerToRawData", first.PointerToRawData)
+    assert "file offset 0x400" in finding(data)["Sections"][0]
+    put(data, other, "VirtualAddress", first.VirtualAddress)
+    put(data, other, "SizeOfRawData", first.SizeOfRawData)
+    assert any("RVA 0x1000" in msg for msg in finding(data)["Sections"])
+    put(data, other, "PointerToRawData", first.PointerToRawData + 512)
+    report = finding(data, m.ThreatLevel.SUSPICIOUS)
+    assert any("conflicting file offsets" in msg for msg in report["Entry point"])
+
+
+def test_certificate_uses_file_offsets_and_exclusive_bounds(image):
+    data, pe = image
+    security = pe.OPTIONAL_HEADER.DATA_DIRECTORY[4]
+    data.extend(struct.pack("<IHH", 8, 0x200, 2))
+    put(data, security, "VirtualAddress", len(data) - 8)
+    put(data, security, "Size", 8)
+    assert m.PE.from_bytes(data).analyze("structure") == []
+    put(data, security, "VirtualAddress", pe.sections[-1].PointerToRawData + 1)
+    report = finding(data)
+    assert "Directories" not in report
+    assert any("aligned" in msg for msg in report["Certificates"])
+    assert any("overlaps" in msg for msg in report["Certificates"])
+
+
+def test_image_size_and_directory_end_use_wide_arithmetic(image):
+    data, pe = image
+    put(data, pe.OPTIONAL_HEADER, "SizeOfImage", 0xA001)
+    put(data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[12], "Size", 0xFFFFFFFF)
+    report = finding(data)
+    assert any("SizeOfImage" in msg for msg in report["Headers"])
+    assert any("beyond SizeOfImage" in msg for msg in report["Sections"])
+    assert any("Directory #12" in msg for msg in report["Directories"])
+
+
+def test_partial_analysis_includes_affected_directory_and_location(image):
+    data, pe = image
+    debug = pe.OPTIONAL_HEADER.DATA_DIRECTORY[6]
+    struct.pack_into("<I", data, pe.get_offset_from_rva(debug.VirtualAddress) + 24, 0xFFFFFFFF)
+    message, = finding(data)["Incomplete analysis"]
+    assert f"RVA {debug.VirtualAddress:#x}" in message
+    assert "debug" in message and "partially parsed" in message
+
+
+def test_directory_coverage_does_not_bridge_gaps(image):
+    data, pe = image
+    iat = pe.OPTIONAL_HEADER.DATA_DIRECTORY[12]
+    put(data, iat, "VirtualAddress", 0x27FC)
+    put(data, iat, "Size", 8)
+    assert "unmapped" in finding(data)["Directories"][0]
+
+
+def test_security_table_past_eof(image):
+    data, pe = image
+    security = pe.OPTIONAL_HEADER.DATA_DIRECTORY[4]
+    put(data, security, "VirtualAddress", len(data))
+    put(data, security, "Size", 0xFFFFFFFF)
+    assert "beyond EOF" in finding(data)["Certificates"][0]

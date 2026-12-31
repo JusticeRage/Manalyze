@@ -30,7 +30,7 @@ def compare(actual, expected):
 def test_cli_report(repo_root, filename):
     cli = repo_root / os.environ["MANALYZE_TEST_CLI"]
     path = Path("testfiles") / filename
-    plugins = "imports,mitigation,compilers,packer,strings,findcrypt,overlay,resources,cryptoaddress,peid"
+    plugins = "imports,mitigation,compilers,packer,strings,findcrypt,overlay,resources,cryptoaddress,peid,structure"
     # Windows signature verification requires a file on disk.
     if sys.platform != "win32":
         plugins += ",authenticode"
@@ -38,4 +38,22 @@ def test_cli_report(repo_root, filename):
     output = subprocess.check_output([str(cli), "-o", "json", "-p", plugins, "--hashes", "-d", "all", str(path)])
     expected, = json.loads(output).values()
     actual = m.PE.from_bytes(path.read_bytes()).report(plugins=plugins, hashes=True, dump="all")
+    compare(actual, expected)
+
+
+@pytest.mark.skipif(not os.getenv("MANALYZE_TEST_CLI"), reason="Set MANALYZE_TEST_CLI to compare reports")
+def test_structure_finding_matches_cli(repo_root, tmp_path):
+    import struct
+    from manalyze import pefile
+
+    cli = repo_root / os.environ["MANALYZE_TEST_CLI"]
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    header = pefile.PE(data=data, fast_load=True).OPTIONAL_HEADER
+    struct.pack_into("<I", data, header.get_field_absolute_offset("AddressOfEntryPoint"), 0x2FFF)
+    path = tmp_path / "gap.exe"
+    path.write_bytes(data)
+    output = subprocess.check_output([str(cli), "-o", "json", "-p", "structure", str(path)])
+    expected, = json.loads(output).values()
+    actual = m.PE.from_bytes(data).report(plugins="structure")
+    assert actual["Plugins"]["structure"]["plugin_output"]["Entry point"]
     compare(actual, expected)
