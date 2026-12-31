@@ -278,7 +278,10 @@ py::dict to_dict(const mana::debug_directory_entry& e)
     d["offset"] = e.FileOffset;
     d["payload_decoded"] = e.PayloadDecoded;
     if (e.PayloadDecoded && e.Type == 12) {
-        d["vc_feature"] = py::make_tuple(e.PreVC11, e.C_Cpp, e.GS, e.SDL, e.GuardN);
+        if (e.SizeofData == 16)
+            d["vc_feature"] = py::make_tuple(e.PreVC11, e.C_Cpp, e.GS, e.SDL);
+        else
+            d["vc_feature"] = py::make_tuple(e.PreVC11, e.C_Cpp, e.GS, e.SDL, e.GuardN);
     } else if (e.PayloadDecoded && e.Type == 20) {
         d["ex_dll_characteristics"] = e.ExDllCharacteristics;
     } else if (e.PayloadDecoded && e.Type == 13) {

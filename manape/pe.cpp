@@ -923,7 +923,9 @@ bool PE::_parse_debug()
 		if (debug->Type == 12 || debug->Type == 13 || debug->Type == 20) {
 			const auto length = debug->SizeofData;
 			const auto offset = debug->PointerToRawData;
-			if (length < (debug->Type == 12 ? 20u : 4u) || length > payload_budget ||
+			// Linker 11 emits four VC feature counters, without GuardN.
+			const bool short_feature = debug->Type == 12 && length == 16;
+			if (length < 4 || (debug->Type == 12 && !short_feature && length < 20) || length > payload_budget ||
 				offset > _file_size || length > _file_size - offset) {
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Invalid or oversized debug payload." << DEBUG_INFO_INSIDEPE << std::endl;
@@ -944,7 +946,7 @@ bool PE::_parse_debug()
 				debug->C_Cpp = word(4);
 				debug->GS = word(8);
 				debug->SDL = word(12);
-				debug->GuardN = word(16);
+				if (!short_feature) debug->GuardN = word(16);
 			} else if (debug->Type == 20) {
 				debug->ExDllCharacteristics = word(0);
 			} else {

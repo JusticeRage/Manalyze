@@ -415,7 +415,9 @@ Collections:
 - ``address_of_raw_data``, ``pointer_to_raw_data``
 - ``filename``
 - ``payload_decoded`` indicates successful native payload decoding.
-  VC feature records have ``vc_feature`` counters. POGO entries have a
+  The ``vc_feature`` tuple contains PreVC11, C_Cpp, GS and SDL, followed by
+  GuardN when present. The 16-byte variant omits GuardN in both the tuple
+  and the directory view. POGO entries have a
   ``pogo_signature`` and ``contributions`` containing file offset, RVA,
   size and name bytes. Extended flags use ``ex_dll_characteristics``.
 

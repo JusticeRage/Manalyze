@@ -576,3 +576,27 @@ def test_arm64_single_epilog_and_instruction_boundaries():
         "end_c", "pac_sign_lr", "alloc_l", "add_fp", "set_fp", "end"
     ]
     assert info.UnwindCodes[2].Allocation == 4096
+
+
+def test_legacy_vc_feature_has_four_counters():
+    data, pe = image()
+    debug = pe.native.debug_info[1]
+    offset = debug["pointer_to_raw_data"]
+    struct.pack_into("<I", data, debug["offset"] + 16, 16)
+    struct.pack_into("<5I", data, offset, 1, 27, 24, 2, 0xDEADBEEF)
+    parsed = pefile.PE(data=data)
+    assert parsed.native.directory_info[6]["status"] == "parsed"
+    assert parsed.native.debug_info[1]["vc_feature"] == (1, 27, 24, 2)
+    entry = parsed.DIRECTORY_ENTRY_DEBUG[1].entry
+    assert (entry.PreVC11, entry.C_Cpp, entry.GS, entry.SDL) == (1, 27, 24, 2)
+    assert entry.sizeof() == 16 and not hasattr(entry, "GuardN")
+    assert entry.get_field_absolute_offset("SDL") == offset + 12
+
+
+@pytest.mark.parametrize("size", [15, 17, 18, 19])
+def test_truncated_vc_feature_is_not_a_legacy_record(size):
+    data, pe = image()
+    struct.pack_into("<I", data, pe.native.debug_info[1]["offset"] + 16, size)
+    parsed = m.PE.from_bytes(data)
+    assert parsed.directory_info[6]["status"] == "partial"
+    assert "vc_feature" not in parsed.debug_info[1]

@@ -1143,8 +1143,9 @@ class PE:
                                   f"I:DataType I:Length B:Unicode B:Reserved1 H:Reserved2 {size-12}s:Data", self._data)
             elif "vc_feature" in record:
                 fields = ("PreVC11", "C_Cpp", "GS", "SDL", "GuardN")
-                entry = Structure._record("IMAGE_DEBUG_VC_FEATURE", offset, 20,
-                                          {key: (4*i, record["vc_feature"][i]) for i, key in enumerate(fields)})
+                values = record["vc_feature"]
+                entry = Structure._record("IMAGE_DEBUG_VC_FEATURE", offset, 4 * len(values),
+                                          {fields[i]: (4*i, value) for i, value in enumerate(values)})
             elif "contributions" in record:
                 entry = Structure._record("IMAGE_DEBUG_POGO", offset, 4, {"Signature": (0, record["pogo_signature"])})
                 vars(entry)["entries"] = [
