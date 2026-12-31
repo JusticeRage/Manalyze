@@ -1611,6 +1611,44 @@ BOOST_AUTO_TEST_CASE(parse_overlay)
 
 // ----------------------------------------------------------------------------
 
+BOOST_AUTO_TEST_CASE(rich_compiler_ids)
+{
+	for (int id = 0; id <= 0x10E; ++id) {
+		BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.count(id), 1u);
+	}
+	BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.at(0x091), "Linker");
+	BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.at(0x094), "Resource objects");
+	BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.at(0x0DD), "Imports");
+	BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.at(0x0ED), "Resource objects");
+	BOOST_CHECK_EQUAL(nt::COMP_ID_TYPE.at(0x0E5), "C++ objects (LTCG)");
+
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x06E, 50727), "VS2005 build 50727");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x0CC, 50727), "VS2012 build 50727");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x105, 0x5B6E), "VS2015 toolset build 23406");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x105, 27050), "VS2017 v15.9.55 compiler 27050");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x104, 35717), "VS2026 v18.0.0 build 35717");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x102, 35207), "VS2022 v17.14.0 build 35207");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x104, 37029), "VS2026 v18.12.1 build 37029");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x105, 65535), "65535");
+
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x07F, 50727), "50727");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x105, 29913),
+		"VS2019 Update 9 (16.9.2-3) compiler 29913 / VS 2015/2017/2019 runtime 29913");
+	BOOST_CHECK_EQUAL(nt::rich_build_name(0x104, 32532),
+		"VS2022 Update 6 (17.6.0) compiler 32532 / VS 2015-2022 runtime 32532");
+
+	for (const auto& entry : nt::COMP_ID_PRODID) {
+		const auto& candidate = entry.second;
+		BOOST_CHECK_LE(candidate.min_product_id, candidate.max_product_id);
+		for (auto product : {candidate.min_product_id, candidate.max_product_id}) {
+			// Ranges for the same description must not overlap.
+			const auto names = nt::rich_build_name(product, entry.first);
+			BOOST_CHECK_NE(names.find(candidate.description), std::string::npos);
+			BOOST_CHECK_EQUAL(names.find(candidate.description), names.rfind(candidate.description));
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(parse_rich_header)
 {
 	mana::PE pe("testfiles/manatest.exe");

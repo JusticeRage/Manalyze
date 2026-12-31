@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <map>
 #include <vector>
@@ -91,7 +92,20 @@ extern const DECLSPEC flag_dict GUARD_FLAGS;
 
 // RICH header tables
 extern const DECLSPEC std::map<int, std::string> COMP_ID_TYPE;
-extern const DECLSPEC flag_dict COMP_ID_PRODID;
+
+// A build may identify several releases. Product bounds are inclusive.
+struct rich_build
+{
+    std::string description;
+    std::uint16_t min_product_id = 0;
+    std::uint16_t max_product_id = UINT16_MAX;
+};
+
+extern const DECLSPEC std::multimap<std::uint16_t, rich_build> COMP_ID_PRODID;
+
+// Resolve a Rich build using the product ID when releases share a build number.
+// Join ambiguous matches with " / " or return the decimal build if none match.
+DECLSPEC std::string rich_build_name(std::uint16_t product, std::uint16_t build);
 
 /**
  *	@brief	Breaks down an integer given as input as a combination of flags.

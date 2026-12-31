@@ -681,13 +681,7 @@ void dump_rich_header(const mana::PE& pe, io::OutputFormatter& formatter)
 
 		if (std::get<1>(*it) != 0)
 		{
-			auto s = *nt::translate_to_flag(std::get<1>(*it), nt::COMP_ID_PRODID);
-			if (s.find("UNKNOWN") != 0) {
-				ss << " (" << s << ")";
-			}
-			else {
-				ss << " (" << std::get<1>(*it) << ")";
-			}
+			ss << " (" << nt::rich_build_name(std::get<0>(*it), std::get<1>(*it)) << ")";
 		}
 		rich_node->append(std::make_shared<io::OutputTreeNode>(ss.str(), std::get<2>(*it)));
 	}
