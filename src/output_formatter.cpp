@@ -61,11 +61,10 @@ std::string repeat(const std::string& s, int i)
 
 void RawFormatter::format(std::ostream& sink, bool end_stream)
 {
-	static bool print_header = true;
-	if (_header != "" && print_header)
+	if (!_header.empty())
 	{
 		sink << _header << std::endl << std::endl;
-		print_header = false;
+		_header.clear();
 	}
 
 	pNodes n = _root->get_children();

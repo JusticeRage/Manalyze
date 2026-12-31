@@ -19,6 +19,8 @@ along with Manalyze.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <vector>
 #include <string>
+#include <stdexcept>
+#include <utility>
 #include <set>
 #include <sstream>
 #include <memory>
@@ -177,6 +179,25 @@ public:
 	*	@return	A string representation of the contained data.
 	*/
 	DECLSPEC_MANACOMMONS pString to_string() const;
+
+	// Access the stored value without applying presentation modifiers.
+	template<typename Visitor>
+	decltype(auto) visit(Visitor&& visitor) const
+	{
+		switch (_type) {
+		case LIST:         return visitor(std::as_const(_list_data->value()));
+		case STRINGS:      return visitor(std::as_const(_strings_data->value()));
+		case STRING:       return visitor(std::as_const(_string_data->value()));
+		case UINT16:       return visitor(std::as_const(_uint16_data->value()));
+		case UINT32:       return visitor(std::as_const(_uint32_data->value()));
+		case UINT64:       return visitor(std::as_const(_uint64_data->value()));
+		case FLOAT:        return visitor(std::as_const(_float_data->value()));
+		case DOUBLE:       return visitor(std::as_const(_double_data->value()));
+		case THREAT_LEVEL: return visitor(std::as_const(_level_data->value()));
+		}
+		throw std::logic_error("Unknown output type");
+	}
+
 
 	// ----------------------------------------------------------------------------
 

@@ -341,7 +341,15 @@ void initialize(const std::string& argv0)
 		return;
 	}
 
-	bfs::path exe_dir = get_executable_dir(argv0);
+	initialize_from_directory(get_executable_dir(argv0));
+}
+
+void initialize_from_directory(const std::string& directory)
+{
+    if (g_initialized) {
+        return;
+    }
+    bfs::path exe_dir(directory);
 	if (exe_dir.empty()) {
 		exe_dir = ".";
 	}

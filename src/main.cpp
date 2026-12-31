@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
-#include <future>
+#include "analysis.h"
 #include <set>
 #include <sstream>
 #include <utility>
@@ -36,7 +36,6 @@
 # include <unistd.h>
 #endif
 
-#include "plugin_framework/plugin_manager.h"
 
 #include "config_parser.h"
 #include "yara/yara_wrapper.h"
@@ -133,13 +132,13 @@ void print_help(const CLI::App& app, const std::string& argv_0)
 	std::cout << help_out.str() << std::endl; // Standard usage
 
 	// Plugin description
-	std::vector<plugin::pIPlugin> plugins = plugin::PluginManager::get_instance().get_plugins();
+	const auto plugins = mana::analysis::available_plugins();
 
 	if (!plugins.empty())
 	{
 		std::cout << "Available plugins:" << std::endl;
 		for (const auto& it : plugins) {
-			std::cout << "  - " << *it->get_id() << ": " << *it->get_description() << std::endl;
+			std::cout << "  - " << it.first << ": " << it.second << std::endl;
 		}
 		std::cout << "  - all: Run all the available plugins." << std::endl;
 	}
@@ -185,7 +184,7 @@ bool validate_args(const Options& opts, const CLI::App& app, char** argv)
 	if (!opts.dump.empty())
 	{
 		const auto& selected_categories = opts.dump;
-		const std::vector<std::string> categories = {"all", "summary", "dos", "pe", "opt", "sections", "imports", "exports", "resources", "version", "debug", "tls", "config", "delay", "rich"};
+		const auto& categories = mana::analysis::categories();
 		for (const auto& it : selected_categories)
 		{
 			auto found = std::find(categories.begin(), categories.end(), it);
@@ -203,17 +202,14 @@ bool validate_args(const Options& opts, const CLI::App& app, char** argv)
 	if (!opts.plugins.empty())
 	{
 		const auto& selected_plugins = opts.plugins;
-		std::vector<plugin::pIPlugin> plugins = plugin::PluginManager::get_instance().get_plugins();
+		const auto plugins = mana::analysis::available_plugins();
 		for (const auto& it : selected_plugins)
 		{
 			if (it == "all") {
 				continue;
 			}
 
-			auto found = std::find_if(plugins.begin(), plugins.end(), [&](const plugin::pIPlugin& plugin) {
-				return plugin::name_matches(it, plugin);
-			});
-			if (found == plugins.end())
+			if (!plugins.count(it))
 			{
 				print_help(app, argv[0]);
 				std::cout << std::endl;
@@ -248,137 +244,6 @@ bool validate_args(const Options& opts, const CLI::App& app, char** argv)
 	}
 
 	return true;
-}
-
-// ----------------------------------------------------------------------------
-
-/**
- *	@brief	Parses and validates the command line options of the application.
- *
- *	@param	Options& opts The destination for parsed arguments
- *	@param	int argc The number of arguments
- *	@param	char**argv The raw arguments
- *
- *	@return	Whether the arguments are valid.
- */
-/**
- *	@brief	Dumps select information from a PE.
- *
- *	@param	io::OutputFormatter& formatter The object which will receive the output.
- *	@param	const std::vector<std::string>& categories The types of information to dump.
- *			For the list of accepted categories, refer to the program help or the source
- *			below.
- *	@param	const mana::PE& pe The PE to dump.
- *	@param	bool compute_hashes Whether hashes should be calculated.
- */
-void handle_dump_option(io::OutputFormatter& formatter, const std::vector<std::string>& categories, bool compute_hashes, const mana::PE& pe)
-{
-	bool dump_all = (std::find(categories.begin(), categories.end(), "all") != categories.end());
-	if (dump_all || std::find(categories.begin(), categories.end(), "summary") != categories.end()) {
-		mana::dump_summary(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "dos") != categories.end())	{
-		mana::dump_dos_header(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "pe") != categories.end()) {
-		mana::dump_pe_header(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "opt") != categories.end()) {
-		mana::dump_image_optional_header(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "sections") != categories.end()) {
-		mana::dump_section_table(pe, formatter, compute_hashes);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "imports") != categories.end()) {
-		mana::dump_imports(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "exports") != categories.end()) {
-		mana::dump_exports(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "resources") != categories.end()) {
-		mana::dump_resources(pe, formatter, compute_hashes);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "version") != categories.end()) {
-		mana::dump_version_info(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "debug") != categories.end()) {
-		mana::dump_debug_info(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "tls") != categories.end()) {
-		mana::dump_tls(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "config") != categories.end()) {
-		mana::dump_config(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "delay") != categories.end()) {
-		mana::dump_dldt(pe, formatter);
-	}
-	if (dump_all || std::find(categories.begin(), categories.end(), "rich") != categories.end()) {
-		mana::dump_rich_header(pe, formatter);
-	}
-}
-
-// ----------------------------------------------------------------------------
-
-/**
- *	@brief	Analyze the PE with each selected plugin.
- *
- *	@param	io::OutputFormatter& formatter The object which will receive the output.
- *	@param	const std::vector<std::string>& selected The names of the selected plugins.
- *	@param	const config& conf The configuration of the plugins.
- *	@param	const mana::PE& pe The PE to analyze.
- */
-void handle_plugins_option(io::OutputFormatter& formatter,
-						   const std::vector<std::string>& selected,
-						   const config& conf,
-						   const mana::PE& pe)
-{
-	bool all_plugins = std::find(selected.begin(), selected.end(), "all") != selected.end();
-	std::vector<plugin::pIPlugin> plugins = plugin::PluginManager::get_instance().get_plugins();
-	io::pNode plugins_node(new io::OutputTreeNode("Plugins", io::OutputTreeNode::LIST));
-
-	typedef std::tuple<std::shared_ptr<std::thread>, std::shared_future<plugin::pResult>, plugin::pIPlugin> plugin_job;
-	std::vector<plugin_job> jobs;
-	for (const auto& it : plugins)
-	{
-		// Verify that the plugin was selected
-		if (!all_plugins && std::find(selected.begin(), selected.end(), *it->get_id()) == selected.end()) {
-			continue;
-		}
-
-		// Forward relevant configuration elements to the plugin.
-		if (conf.count(*it->get_id())) {
-			it->set_config(conf.at(*it->get_id()));
-		}
-
-		std::promise<plugin::pResult> res_promise;
-		std::shared_future<plugin::pResult> future(res_promise.get_future());
-
-		std::shared_ptr<std::thread> t(std::make_shared<std::thread>(std::thread([](const plugin::pIPlugin& p, std::promise<plugin::pResult> r, const mana::PE* pe) {
-			r.set_value(p->analyze(*pe));
-		}, it, std::move(res_promise), &pe)));
-
-		jobs.emplace_back(t, future, it);
-	}
-
-	for (auto j : jobs)
-	{
-		std::get<0>(j)->join();
-		auto res = std::get<1>(j).get();
-		if (!res)
-		{
-			PRINT_WARNING << "Plugin " << *std::get<2>(j)->get_id() << " returned a NULL result!" << std::endl;
-			continue;
-		}
-
-		io::pNode output = res->get_output();
-		if (!output || !res->get_information()->size()) {
-			continue;
-		}
-		plugins_node->append(output);
-	}
-
-	formatter.add_data(plugins_node, *pe.get_path());
 }
 
 // ----------------------------------------------------------------------------
@@ -488,26 +353,8 @@ void perform_analysis(const std::string& path,
 		return;
 	}
 
-	if (!selected_categories.empty()) {
-		handle_dump_option(*formatter, selected_categories, opts.hashes, pe);
-	}
-	else { // No specific info requested. Display the summary of the PE.
-		dump_summary(pe, *formatter);
-	}
-
-	if (opts.extract_set) // Extract resources if requested 
-	{
-		mana::extract_resources(pe, extraction_directory);
-		mana::extract_authenticode_certificates(pe, extraction_directory);
-	}
-
-	if (opts.hashes) {
-		dump_hashes(pe, *formatter);
-	}
-
-	if (!selected_plugins.empty()) {
-		handle_plugins_option(*formatter, selected_plugins, conf, pe);
-	}
+	mana::analysis::report(pe, *formatter, selected_categories, selected_plugins,
+	                       conf, opts.hashes, extraction_directory);
 }
 
 // ----------------------------------------------------------------------------
@@ -524,8 +371,7 @@ int main(int argc, char** argv)
 	const bfs::path plugin_dir(mana::paths::plugin_dir());
 
 	// Initialize Yara and load plugins.
-	yara::Yara::initialize();
-	plugin::PluginManager::get_instance().load_all(plugin_dir.string());
+	mana::analysis::Runtime runtime(plugin_dir.string());
 
 	if (!parse_args(opts, argc, argv, print_help, validate_args)) {
 		return -1;
@@ -579,15 +425,6 @@ int main(int argc, char** argv)
 	}
 
 	formatter->format(std::cout);
-
-	if (!selected_plugins.empty())
-	{
-		// Explicitly unload the plugins
-		plugin::PluginManager::get_instance().unload_all();
-	}
-
-	// Cleanup
-	yara::Yara::finalize();
 
 	return 0;
 }

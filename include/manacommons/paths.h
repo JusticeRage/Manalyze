@@ -17,6 +17,8 @@ namespace mana {
 namespace paths {
 
 DECLSPEC_MANACOMMONS void initialize(const std::string& argv0);
+// Embedders locate data alongside the module, not the host interpreter.
+DECLSPEC_MANACOMMONS void initialize_from_directory(const std::string& directory);
 
 DECLSPEC_MANACOMMONS const std::string& exe_dir();
 DECLSPEC_MANACOMMONS const std::string& config_dir();

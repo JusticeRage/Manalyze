@@ -170,9 +170,15 @@ target_compile_definitions(manacommons PRIVATE
 )
 target_link_libraries(manacommons)
 
-add_executable(manalyze src/main.cpp src/cli.cpp src/config_parser.cpp src/output_formatter.cpp src/dump.cpp src/import_hash.cpp
-               src/plugin_framework/dynamic_library.cpp src/plugin_framework/plugin_manager.cpp # Plugin system
-               plugins/plugins_yara.cpp plugins/plugin_packer_detection.cpp plugins/plugin_imports.cpp plugins/plugin_resources.cpp plugins/plugin_mitigation.cpp plugins/plugin_overlay.cpp) # Bundled plugins
+# Keep the self-registering plugin translation units in both frontends.
+add_library(manalyze_engine OBJECT
+    src/analysis.cpp src/config_parser.cpp src/output_formatter.cpp src/dump.cpp src/import_hash.cpp
+    src/plugin_framework/dynamic_library.cpp src/plugin_framework/plugin_manager.cpp
+    plugins/plugins_yara.cpp plugins/plugin_packer_detection.cpp plugins/plugin_imports.cpp
+    plugins/plugin_resources.cpp plugins/plugin_mitigation.cpp plugins/plugin_overlay.cpp)
+set_target_properties(manalyze_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(manalyze src/main.cpp src/cli.cpp)
+target_link_libraries(manalyze manalyze_engine)
 
 if (WIN32)
             add_definitions(/D_CRT_SECURE_NO_WARNINGS) # Please don't complain about fopen()
@@ -206,7 +212,7 @@ else()
             endif()
 
             if (NOT IS_BSD) # No need to link against dl on BSD.
-                target_link_libraries(manalyze dl)
+                target_link_libraries(manalyze_engine PUBLIC dl)
             endif()
             if (NOT APPLE)
                 set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath='$ORIGIN'")
@@ -246,13 +252,12 @@ endif()
 
 target_link_libraries(manape manacommons)
 
-target_link_libraries(
-                        manalyze
-                        manacommons
-                        manape
-                        yara
-                        hash-library
-                     )
+target_link_libraries(manalyze_engine PUBLIC manacommons manape yara hash-library)
+
+option(MANALYZE_PYTHON "Build the manapy wheel components" OFF)
+if(MANALYZE_PYTHON)
+    add_subdirectory(manapy)
+endif()
 
 # make install command for linux machines:
 if ("${CMAKE_SYSTEM}" MATCHES "Linux")
