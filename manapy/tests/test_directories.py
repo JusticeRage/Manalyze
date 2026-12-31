@@ -125,6 +125,7 @@ def test_dynamic_relocations(version):
     pe = pefile.PE(data=data)
     assert pe.has_dynamic_relocs()
     assert pe.native.dynamic_relocations[0]["version"] == version
+    assert pe.native.dynamic_relocations[0]["blocks"][0][3] == [(0x123, 1, 25)]
     cfg = pe.DIRECTORY_ENTRY_LOAD_CONFIG.struct
     result = pe.parse_dynamic_relocations(cfg.DynamicValueRelocTableOffset, cfg.DynamicValueRelocTableSection)
     assert result[0].symbol == 3
@@ -142,6 +143,7 @@ def test_overrides():
     data, _ = dynamic_image(symbol=7, payload=payload)
     pe = pefile.PE(data=data)
     entry = pe.DIRECTORY_ENTRY_LOAD_CONFIG.dynamic_relocations[0]
+    assert pe.native.dynamic_relocations[0]["overrides"][0][3] == [0x2000]
     assert entry.func_relocs[0].override_rvas == [0x2000]
     assert entry.bdd_relocs[0].struct.Value == 3
 

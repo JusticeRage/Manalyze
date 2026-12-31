@@ -59,6 +59,61 @@ void decode_codes(unwind_info& info)
     }
 }
 
+bool decode_blocks(const Bytes& data, std::uint64_t base, size_t pos, size_t end,
+                   size_t width, std::vector<relocation_block>& blocks)
+{
+    while (pos < end) {
+        if (end - pos < 8) return false;
+        const auto size = read<std::uint32_t>(data, pos + 4);
+        if (size < 8 || size > end - pos || (size - 8) % width) return false;
+        relocation_block block{base + pos, read<std::uint32_t>(data, pos), size, {}};
+        for (size_t i = pos + 8; i < pos + size; i += width) {
+            block.entries.push_back({width == 4 ? read<std::uint32_t>(data, i) : read<std::uint16_t>(data, i)});
+        }
+        blocks.push_back(std::move(block));
+        pos += size;
+    }
+    return true;
+}
+
+bool decode_fixups(const Bytes& data, std::uint64_t base, size_t pos, dynamic_relocation& record)
+{
+    const size_t end = pos + record.size;
+    if (record.symbol < 3) return true;
+    if (record.symbol != 7)
+        return decode_blocks(data, base, pos, end, record.symbol == 3 ? 4 : 2, record.blocks);
+
+    if (end - pos < 4) return false;
+    const auto length = read<std::uint32_t>(data, pos);
+    pos += 4;
+    if (length > end - pos) return false;
+    const auto limit = pos + length;
+    while (pos < limit) {
+        if (limit - pos < 16) return false;
+        function_override item{base + pos, read<std::uint32_t>(data, pos),
+            read<std::uint32_t>(data, pos + 4), {}, {}};
+        const auto rvas = read<std::uint32_t>(data, pos + 8);
+        const auto bytes = read<std::uint32_t>(data, pos + 12);
+        pos += 16;
+        if (rvas % 4 || rvas > limit - pos || bytes > limit - pos - rvas) return false;
+        for (size_t i = 0; i < rvas; i += 4)
+            item.override_rvas.push_back(read<std::uint32_t>(data, pos + i));
+        pos += rvas;
+        if (!decode_blocks(data, base, pos, pos + bytes, 2, item.blocks)) return false;
+        record.overrides.push_back(std::move(item));
+        pos += bytes;
+    }
+    if (pos == end) return true;
+    if (end - pos < 8) return false;
+    const auto bytes = read<std::uint32_t>(data, pos + 4);
+    pos += 8;
+    if (bytes % 8 || bytes > end - pos) return false;
+    for (size_t i = pos; i < pos + bytes; i += 8)
+        record.bdd.push_back({base + i, read<std::uint16_t>(data, i),
+            read<std::uint16_t>(data, i + 2), read<std::uint32_t>(data, i + 4)});
+    return true;
+}
+
 struct Region {
     std::uint64_t offset = 0, size = 0;
 };
@@ -242,14 +297,25 @@ void PE::_parse_extended_directories()
     }
     auto bytes = get_bytes_at_offset(table.offset + 8, length);
     const size_t minimum = version == 1 ? width + 4 : width + 16;
-    size_t pos = 0;
+    size_t pos = 0, budget = 512 * 1024;
     while (bytes && pos + minimum <= bytes->size() && _dynamic_relocations.size() < 65536) {
         auto symbol_pos = pos + (version == 1 ? 0 : 8);
         auto symbol = wide ? read<std::uint64_t>(*bytes, symbol_pos) : read<std::uint32_t>(*bytes, symbol_pos);
         auto size = read<std::uint32_t>(*bytes, pos + (version == 1 ? width : 4));
         auto prefix = version == 1 ? static_cast<std::uint32_t>(minimum) : read<std::uint32_t>(*bytes, pos);
         if (prefix < minimum || prefix > bytes->size() - pos || size > bytes->size() - pos - prefix) break;
-        _dynamic_relocations.push_back({table.offset + 8 + pos, symbol, size, prefix, version});
+        if (size > budget) {
+            PRINT_WARNING << "Dynamic relocation payload limit reached" << std::endl;
+            break;
+        }
+        budget -= size;
+        dynamic_relocation record{table.offset + 8 + pos, symbol, size, prefix, version, {}, {}, {}};
+        if (!decode_fixups(*bytes, table.offset + 8, pos + prefix, record)) {
+            CAPPED_LOGGING_WARNING
+                PRINT_WARNING << "Invalid dynamic relocation payload" << std::endl;
+            CAPPED_LOGGING_END
+        }
+        _dynamic_relocations.push_back(std::move(record));
         pos += prefix + size;
     }
     if (pos != length) {

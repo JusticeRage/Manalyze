@@ -966,67 +966,59 @@ class PE:
             records = self.native.dynamic_relocations
         results = []
         ptr = "Q" if self._wide else "I"
-        budget = 524288
         for record in records:
             version, symbol, size = record["version"], record["symbol"], record["size"]
             layout = (f"{ptr}:Symbol I:BaseRelocSize" if version == 1 else
                       f"I:HeaderSize I:FixupInfoSize {ptr}:Symbol I:SymbolGroup I:Flags")
             name = "IMAGE_DYNAMIC_RELOCATION" + ("64" if self._wide else "") + ("_V2" if version == 2 else "")
             desc = Structure(name, record["offset"], layout, self._data)
-            rva = self.get_rva_from_offset(record["offset"] + record["header_size"])
-            if rva is None or size > budget:
-                self._warn("Dynamic relocation data exceeds the available view")
-                break
-            budget -= size
+            start = record["offset"] + record["header_size"]
             if symbol == 7:
-                funcs, bdd = self._function_overrides(rva, size)
+                funcs, bdd = self._function_overrides(record)
                 results.append(_View(struct=desc, symbol=symbol, func_relocs=funcs, bdd_relocs=bdd))
             else:
                 fmt = self.dynamic_relocation_format_by_symbol.get(symbol)
-                blocks = self.parse_image_base_relocation_list(rva, size, fmt) if symbol >= 3 else []
+                blocks = self._native_blocks(record["blocks"], fmt)
                 results.append(_View(struct=desc, symbol=symbol, relocations=blocks,
-                                     data=self.get_data(rva, size) if size else b""))
+                                     data=self._data[start:start+size]))
         return results or None
 
     def parse_function_override_data(self, rva):
         for record in self.native.dynamic_relocations:
             if record["symbol"] == 7 and self.get_rva_from_offset(record["offset"] + record["header_size"]) == rva:
-                return self._function_overrides(rva, min(record["size"], 524288))
+                return self._function_overrides(record)
         return [], []
 
-    def _function_overrides(self, rva, size):
+    @staticmethod
+    def _native_blocks(records, fmt=None):
+        blocks = []
+        width = 4 if fmt and fmt[1][0].startswith("I:") else 2
+        for offset, page, size, values in records:
+            desc = Structure._record("IMAGE_BASE_RELOCATION", offset, 8,
+                                     {"VirtualAddress": (0, page), "SizeOfBlock": (4, size)})
+            entries = []
+            for i, value in enumerate(values):
+                pos = offset + 8 + i*width
+                if fmt:
+                    fields = {spec.split(",")[1]: (0, v) for spec, v in zip(fmt[1], value)}
+                    item = Structure._record(fmt[0], pos, width, fields)
+                    entries.append(_View(struct=item, base_rva=page, rva=page + item.PageRelativeOffset))
+                else:
+                    item = Structure._record("IMAGE_BASE_RELOCATION_ENTRY", pos, 2, {"Data": (0, value)})
+                    entries.append(_View(struct=item, base_rva=page, rva=page + (value & 4095), type=value >> 12))
+            blocks.append(_View(struct=desc, entries=entries))
+        return blocks
+
+    def _function_overrides(self, record):
         functions, bdd = [], []
-        if size < 4:
-            return functions, bdd
-        end = rva + size
-        length = self.get_dword_at_rva(rva)
-        if length is None:
-            self._warn("Truncated function override length")
-            return functions, bdd
-        limit = rva + 4 + length
-        rva += 4
-        if limit > end:
-            self._warn("Invalid function override length")
-            return functions, bdd
-        while rva + 16 <= limit:
-            desc = Structure("IMAGE_FUNCTION_OVERRIDE_DYNAMIC_RELOCATION", self.get_offset_from_rva(rva),
+        for pos, original, bdd_offset, rvas, blocks in record["overrides"]:
+            desc = Structure("IMAGE_FUNCTION_OVERRIDE_DYNAMIC_RELOCATION", pos,
                              "I:OriginalRva I:BDDOffset I:RvaSize I:BaseRelocSize", self._data)
-            rva += 16
-            if desc.RvaSize % 4 or rva + desc.RvaSize + desc.BaseRelocSize > limit:
-                self._warn("Invalid function override record")
-                return functions, bdd
-            overrides = [self.get_dword_at_rva(i) for i in range(rva, rva + desc.RvaSize, 4)]
-            rva += desc.RvaSize
-            blocks = self.parse_image_base_relocation_list(rva, desc.BaseRelocSize)
-            functions.append(_View(struct=desc, func_rva=desc.OriginalRva, override_rvas=overrides, relocations=blocks))
-            rva += desc.BaseRelocSize
-        if limit + 8 <= end:
-            length = self.get_dword_at_rva(limit + 4)
-            if length is not None and length <= end - limit - 8:
-                for i in range(length // 8):
-                    pos = self.get_offset_from_rva(limit + 8 + 8*i)
-                    bdd.append(_View(struct=Structure("IMAGE_BDD_DYNAMIC_RELOCATION", pos,
-                                                      "H:Left H:Right I:Value", self._data)))
+            functions.append(_View(struct=desc, func_rva=original, override_rvas=rvas,
+                                   relocations=self._native_blocks(blocks)))
+        for pos, left, right, value in record["bdd"]:
+            bdd.append(_View(struct=Structure._record("IMAGE_BDD_DYNAMIC_RELOCATION", pos, 8,
+                                                      {"Left": (0, left), "Right": (2, right), "Value": (4, value)})))
         return functions, bdd
 
     def _bound_imports(self):

@@ -101,9 +101,41 @@ struct runtime_function {
     std::shared_ptr<const unwind_info> unwind;
 };
 
+struct relocation_entry {
+    std::uint32_t raw;
+    std::uint16_t page_offset() const { return raw & 0xfff; }
+    bool indirect_call() const { return raw & 0x1000; }
+    std::uint32_t iat_index() const { return raw >> 13; }
+    bool rex_w() const { return raw & 0x2000; }
+    bool cfg_check() const { return raw & 0x4000; }
+    std::uint8_t register_number() const { return (raw >> 12) & 15; }
+};
+
+struct relocation_block {
+    std::uint64_t offset;
+    std::uint32_t page_rva, size;
+    std::vector<relocation_entry> entries;
+};
+
+struct function_override {
+    std::uint64_t offset;
+    std::uint32_t original_rva, bdd_offset;
+    std::vector<std::uint32_t> override_rvas;
+    std::vector<relocation_block> blocks;
+};
+
+struct bdd_node {
+    std::uint64_t offset;
+    std::uint16_t left, right;
+    std::uint32_t value;
+};
+
 struct dynamic_relocation {
     std::uint64_t offset, symbol;
     std::uint32_t size, header_size, version;
+    std::vector<relocation_block> blocks;
+    std::vector<function_override> overrides;
+    std::vector<bdd_node> bdd;
 };
 
 typedef std::shared_ptr<const std::vector<pdebug_directory_entry> > shared_debug_info;

@@ -426,6 +426,26 @@ py::dict to_dict(const mana::fixed_file_info& info)
 	return d;
 }
 
+py::list relocation_blocks(const std::vector<mana::relocation_block>& blocks, std::uint64_t symbol)
+{
+    py::list result;
+    for (const auto& block : blocks) {
+        py::list entries;
+        for (const auto& entry : block.entries) {
+            if (symbol == 3)
+                entries.append(py::make_tuple(entry.page_offset(), int(entry.indirect_call()), entry.iat_index()));
+            else if (symbol == 4)
+                entries.append(py::make_tuple(entry.page_offset(), int(entry.indirect_call()),
+                    int(entry.rex_w()), int(entry.cfg_check()), entry.raw >> 15));
+            else if (symbol == 5)
+                entries.append(py::make_tuple(entry.page_offset(), entry.register_number()));
+            else entries.append(entry.raw);
+        }
+        result.append(py::make_tuple(block.offset, block.page_rva, block.size, entries));
+    }
+    return result;
+}
+
 py::dict resource_tree(const mana::image_resource_directory& dir)
 {
 	py::dict result;
@@ -853,6 +873,15 @@ PYBIND11_MODULE(_manalyze, m)
                 item["size"] = entry.size;
                 item["version"] = entry.version;
                 item["header_size"] = entry.header_size;
+                item["blocks"] = relocation_blocks(entry.blocks, entry.symbol);
+                py::list overrides, bdd;
+                for (const auto& fn : entry.overrides)
+                    overrides.append(py::make_tuple(fn.offset, fn.original_rva, fn.bdd_offset,
+                        fn.override_rvas, relocation_blocks(fn.blocks, 0)));
+                for (const auto& node : entry.bdd)
+                    bdd.append(py::make_tuple(node.offset, node.left, node.right, node.value));
+                item["overrides"] = overrides;
+                item["bdd"] = bdd;
                 out.append(item);
             }
             return out;
