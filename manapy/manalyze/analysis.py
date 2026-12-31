@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
 
 from . import _manalyze as _core
+
+
+Selection = Union[str, Iterable[str]]
+Config = Mapping[str, Mapping[str, Union[str, int, float]]]
+Directory = Union[str, Path]
 
 
 class ThreatLevel(IntEnum):
@@ -30,17 +34,17 @@ class AnalysisError(RuntimeError):
     """The native engine could not perform the requested analysis."""
 
 
-def _initialize():
+def _initialize() -> None:
     _core._initialize_analysis(str(Path(_core.__file__).resolve().parent))
 
 
-def available_plugins():
+def available_plugins() -> Dict[str, str]:
     """Return IDs and descriptions from the native plugin registry."""
     _initialize()
     return _core._available_plugins()
 
 
-def _selection(values):
+def _selection(values: Selection) -> List[str]:
     if isinstance(values, str):
         values = values.split(",")
     names = list(values)
@@ -49,13 +53,13 @@ def _selection(values):
     return names
 
 
-def _options(config):
+def _options(config: Optional[Config]) -> Dict[str, Dict[str, str]]:
     if config is None:
         return {}
     if not isinstance(config, Mapping):
         raise TypeError("config must map plugin names to option dictionaries")
     known = _core._available_plugins()
-    result = {}
+    result: Dict[str, Dict[str, str]] = {}
     for plugin, settings in config.items():
         if plugin not in known:
             raise ValueError(f"Unknown plugin in config: {plugin}")
@@ -69,7 +73,7 @@ def _options(config):
     return result
 
 
-def _config(pe, config_dir):
+def _config(pe: _core.PE, config_dir: Optional[Directory]) -> str:
     if not pe.is_valid:
         raise ValueError("Cannot analyze an invalid PE")
     if config_dir is None:
@@ -80,8 +84,9 @@ def _config(pe, config_dir):
     return str(directory)
 
 
-def report(pe, *, plugins=None, dump=None, hashes=False, extract=None, output="json",
-           config_dir=None, config=None):
+def report(pe: _core.PE, *, plugins: Optional[Selection] = None, dump: Optional[Selection] = None,
+           hashes: bool = False, extract: Optional[Directory] = None, output: str = "json",
+           config_dir: Optional[Directory] = None, config: Optional[Config] = None) -> Union[str, Dict[str, Any]]:
     """Return one file's report as a dictionary or raw text. No plugins by default."""
     if output not in ("raw", "json"):
         raise ValueError("output must be 'raw' or 'json'")
@@ -97,7 +102,8 @@ def report(pe, *, plugins=None, dump=None, hashes=False, extract=None, output="j
         raise AnalysisError(str(exc)) from exc
 
 
-def analyze(pe, plugins, *, config_dir=None, config=None):
+def analyze(pe: _core.PE, plugins: Selection, *, config_dir: Optional[Directory] = None,
+            config: Optional[Config] = None) -> List[PluginResult]:
     """Run selected plugins on this PE and return those with findings."""
     if plugins is None:
         raise ValueError("Select the plugins to run")

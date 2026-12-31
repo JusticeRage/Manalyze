@@ -10,8 +10,12 @@ import time
 import uuid
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any, TYPE_CHECKING
 
 from . import ImportLoadType, PE as NativePE, nt
+
+if TYPE_CHECKING:
+    from .analysis import PluginResult, Selection
 
 OPTIONAL_HEADER_MAGIC_PE = 0x10B
 OPTIONAL_HEADER_MAGIC_PE_PLUS = 0x20B
@@ -301,7 +305,8 @@ class SectionStructure(Structure):
 class PE:
     """Read-only compatibility view. fast_load defers Python directory views only."""
 
-    def __init__(self, name=None, data=None, fast_load=False):
+    def __init__(self, name: str | Path | None = None, data: bytes | bytearray | memoryview | None = None,
+                 fast_load: bool = False) -> None:
         if (name is None) == (data is None):
             raise ValueError("Provide either name or data")
         self._data = Path(name).read_bytes() if data is None else bytes(memoryview(data))
@@ -340,7 +345,7 @@ class PE:
         if not fast_load:
             self.full_load()
 
-    def __enter__(self):
+    def __enter__(self) -> PE:
         return self
 
     def __exit__(self, *exc):
@@ -352,10 +357,10 @@ class PE:
         self.header = b""
         self.sections = []
 
-    def analyze(self, plugins, **kwargs):
+    def analyze(self, plugins: Selection, **kwargs: Any) -> list[PluginResult]:
         return self.native.analyze(plugins, **kwargs)
 
-    def report(self, **kwargs):
+    def report(self, **kwargs: Any) -> str | dict[str, Any]:
         return self.native.report(**kwargs)
 
     def dump_dict(self):
@@ -511,6 +516,7 @@ class PE:
         return self.native.mapped_rva(offset) if 0 <= offset < 1 << 64 else None
 
     def get_data(self, rva=0, length=None):
+        # type: (int, int | None) -> bytes
         section = self.get_section_by_rva(rva)
         if section:
             return section.get_data(rva, length)
@@ -1269,6 +1275,7 @@ class PE:
         return hashlib.md5(b",".join(names)).hexdigest() if names else ""
 
     def get_imphash(self):
+        # type: () -> str
         # The conventional imphash excludes the delay import directory.
         if not hasattr(self, "DIRECTORY_ENTRY_IMPORT"):
             return ""

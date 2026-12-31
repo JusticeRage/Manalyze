@@ -45,6 +45,7 @@ setup(
     version="0.1.0",
     description="Python bindings for Manalyze PE analysis",
     packages=["manalyze"],
+    package_data={"manalyze": ["py.typed", "*.pyi", "_manalyze/*.pyi"]},
     ext_modules=[Extension("manalyze._manalyze", sources=[])],
     cmdclass={"build_ext": CMakeBuild},
     python_requires=">=3.8",
