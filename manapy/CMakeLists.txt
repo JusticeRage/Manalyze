@@ -24,3 +24,5 @@ install(TARGETS ${manapy_targets}
     ARCHIVE DESTINATION . COMPONENT manapy-dev)
 install(DIRECTORY ../bin/yara_rules DESTINATION . COMPONENT manapy
     FILES_MATCHING PATTERN "*.yara" PATTERN "clamav*" EXCLUDE)
+
+install(FILES ../LICENSE.txt DESTINATION . COMPONENT manapy)

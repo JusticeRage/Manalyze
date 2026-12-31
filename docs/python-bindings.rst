@@ -19,6 +19,19 @@ Key points:
 Installation
 ============
 
+From a wheel
+------------
+
+The ``manapy wheels`` workflow builds artifacts for CPython 3.10 and 3.13
+on Linux, macOS and Windows. Extract the artifact for your platform and
+interpreter, then install from the directory containing the wheel::
+
+    $ python -m pip install --no-index --find-links=. manalyze
+
+The wheel includes native type stubs and a ``py.typed`` marker. The
+workflow tests each installed wheel before retaining it as a build
+artifact. It does not publish packages to a registry.
+
 From source
 -----------
 
@@ -44,8 +57,14 @@ Tests
 The Python tests mirror the C++ tests in ``test/``. From the repository root::
 
 	$ python -m pip install -e manapy
-	$ python -m pip install pytest
-	$ pytest manapy/tests
+	$ python -m pip install pytest pefile==2024.8.26 mypy
+	$ python -m pytest manapy/tests
+	$ python -m mypy --strict manapy/tests/typing_usage.py
+
+Set ``MANALYZE_TEST_CLI`` to the path of a built Manalyze executable to
+include the CLI comparison tests. Relative paths start at the repository
+root. Only these tests launch the CLI. They compare hashes, dumps and
+offline plugin results on three repository fixtures.
 
 Quickstart
 ==========

@@ -1,0 +1,89 @@
+name: manapy wheels
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-2022]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-system-dev libssl-dev
+          python -m pip install auditwheel patchelf
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install boost openssl@3
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix boost):$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion | cut -d. -f1).0" >> "$GITHUB_ENV"
+          python -m pip install delocate
+
+      - uses: MarkusJx/install-boost@v2
+        if: runner.os == 'Windows'
+        id: boost
+        with:
+          boost_version: 1.84.0
+          platform_version: 2022
+          toolset: msvc
+          arch: x86
+      - name: Configure Windows dependencies
+        if: runner.os == 'Windows'
+        run: |
+          "BOOST_ROOT=${{ steps.boost.outputs.BOOST_ROOT }}" >> $env:GITHUB_ENV
+          "BOOST_INCLUDEDIR=${{ steps.boost.outputs.BOOST_ROOT }}" >> $env:GITHUB_ENV
+          "BOOST_LIBRARYDIR=${{ steps.boost.outputs.BOOST_ROOT }}\lib64-msvc-14.3" >> $env:GITHUB_ENV
+          python -m pip install delvewheel
+
+      # Configure once to fetch the native dependencies. The wheel builds
+      # against those same sources with network updates disabled in CMake.
+      - name: Build reference CLI and wheel
+        run: |
+          cmake -S . -B build -DTests=OFF -DGitHub=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          cmake -E copy_directory bin/yara_rules build/bin/yara_rules
+          python -m pip wheel --no-deps ./manapy -w wheels
+
+      - name: Bundle Linux libraries
+        if: runner.os == 'Linux'
+        run: auditwheel repair wheels/*.whl -w repaired
+      - name: Bundle macOS libraries
+        if: runner.os == 'macOS'
+        run: delocate-wheel -w repaired wheels/*.whl
+      - name: Bundle Windows libraries
+        if: runner.os == 'Windows'
+        run: python -m delvewheel repair --analyze-existing -w repaired (Get-Item wheels/*.whl).FullName
+
+      - name: Test installed wheel and compare CLI reports
+        env:
+          MANALYZE_TEST_CLI: build/bin/manalyze${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          python -m pip install pytest pefile==2024.8.26 mypy
+          python -m pip install --no-index --find-links=repaired manalyze
+          python -I -c "import manalyze as m; assert {'authenticode', 'virustotal'} <= m.available_plugins().keys()"
+          python -I -m mypy --strict manapy/tests/typing_usage.py
+          python -I -m pytest -q manapy/tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manalyze-${{ matrix.os }}-py${{ matrix.python }}
+          path: repaired/*.whl
+          if-no-files-found: error
