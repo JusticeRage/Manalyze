@@ -49,6 +49,7 @@ class LogLevel:
     def value(self) -> int: ...
 
 class PEArchitecture:
+    ARM64: typing.ClassVar[PEArchitecture]
     X64: typing.ClassVar[PEArchitecture]
     X86: typing.ClassVar[PEArchitecture]
     __members__: typing.ClassVar[dict[str, PEArchitecture]]

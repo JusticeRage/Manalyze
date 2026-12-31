@@ -192,7 +192,7 @@ or ``full_load()``. ManaPE still parses the image on construction.
 
 The interface includes DOS, NT, file and optional headers, sections,
 field offsets, normal, delay and bound imports, exports, resource and
-version trees, debug directory payloads, x64 runtime functions and unwind
+version trees, debug directory payloads, x64 and ARM64 runtime functions and unwind
 codes, base and dynamic relocations, TLS, load configuration and Rich
 headers. Use ``pe.native`` for the underlying ManaPE object.
 
@@ -302,7 +302,7 @@ Properties:
 
 - ``path``: file path as a string.
 - ``filesize``: file size in bytes.
-- ``architecture``: a ``PEArchitecture`` enum.
+- ``architecture``: a ``PEArchitecture`` enum (``X86``, ``X64`` or ``ARM64``).
 - ``is_valid``: boolean, whether parsing succeeded.
 
 Headers (proxy objects or ``None`` when missing):
@@ -376,11 +376,27 @@ Collections:
   dictionary as ``Resource.interpret_version_info()`` or ``None``. Unknown
   child blocks retain their headers and have no decoded children.
 - ``warnings`` lists parser diagnostics for this PE.
-- ``exceptions`` contains x64 runtime functions with ``begin_address``,
+- On x64, ``exceptions`` contains runtime functions with ``begin_address``,
   ``end_address``, ``unwind_data`` and optional ``unwind_info`` containing
   the header, raw slots, decoded ``codes`` and any handler or chained function.
   Each code contains its slot index, opcode, operand, prolog offset,
   extra slot count, extended value and first-epilog flag.
+- On ARM64, ``exceptions`` uses the same range keys. ``unwind_data`` is
+  the raw second word of the eight-byte runtime function entry.
+  ``unwind_info`` gives the file offset, function length in bytes and flag.
+  Flags 1 and 2 identify a packed function or fragment and expose frame
+  size, saved register counts, parameter homing and return chaining.
+  Flag 0 identifies a full record with raw bytecode, decoded instructions,
+  optional handler RVA and either a single epilog index or explicit
+  (function-relative byte offset, bytecode index) pairs.
+  Each instruction gives its byte index, size, operation and optional
+  allocation in bytes. Register operands remain in the bytecode.
+  In the pefile view, the derived end RVA is ``function.EndAddress``.
+  The on-disk fields are ``function.struct.BeginAddress`` and
+  ``function.struct.UnwindData``. Inspect ``function.unwindinfo.Flag``
+  to select ``FrameSize`` for packed records or ``UnwindCodes`` for full records.
+  See Microsoft's `ARM64 exception handling <https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling>`_
+  for the format.
 - ``bound_imports`` contains descriptors with byte names, timestamps and forwarders.
 - ``dynamic_relocations`` provides the offset, version, symbol, header size
   and payload size for each record. ``blocks`` gives the file offset, page

@@ -185,6 +185,32 @@ py::dict bound_dict(const mana::bound_module& entry)
     return result;
 }
 
+py::dict arm64_unwind(const mana::arm64_unwind_info& info)
+{
+    py::dict data;
+    data["offset"] = info.offset;
+    data["flag"] = info.flag;
+    data["function_length"] = info.length;
+    if (info.flag) {
+        data["integer_registers"] = info.integer_registers;
+        data["float_registers"] = info.float_registers;
+        data["homes_parameters"] = info.homes_parameters;
+        data["chain_return"] = info.chain_return;
+        data["frame_size"] = info.frame_size;
+    } else {
+        data["version"] = 0;
+        data["handler"] = info.handler;
+        data["single_epilog_index"] = info.single_epilog_index;
+        data["epilogs"] = info.epilogs;
+        data["bytecode"] = py::bytes(reinterpret_cast<const char*>(info.bytecode.data()), info.bytecode.size());
+        py::list codes;
+        for (const auto& code : info.codes)
+            codes.append(py::make_tuple(code.index, code.size, code.operation, code.allocation));
+        data["codes"] = codes;
+    }
+    return data;
+}
+
 py::list exceptions(const mana::PE& pe)
 {
     py::list result;
@@ -194,9 +220,17 @@ py::list exceptions(const mana::PE& pe)
         item["offset"] = entry.offset;
         item["begin_address"] = entry.begin;
         item["end_address"] = entry.end;
-        item["unwind_data"] = entry.unwind_rva;
+        item["unwind_data"] = entry.unwind_data();
         item["unwind_info"] = py::none();
-        if (entry.unwind) {
+        if (entry.arm64 && entry.arm64->flag) {
+            item["architecture"] = "arm64";
+            item["unwind_info"] = arm64_unwind(*entry.arm64);
+        } else if (entry.arm64) {
+            item["architecture"] = "arm64";
+            py::int_ key(entry.arm64->offset);
+            if (!shared.contains(key)) shared[key] = arm64_unwind(*entry.arm64);
+            item["unwind_info"] = shared[key];
+        } else if (entry.unwind) {
             const auto& info = *entry.unwind;
             py::int_ key(entry.unwind_rva);
             if (!shared.contains(key)) {
@@ -593,7 +627,8 @@ PYBIND11_MODULE(_manalyze, m)
 
 	py::enum_<mana::PE::PE_ARCHITECTURE>(m, "PEArchitecture")
 		.value("X86", mana::PE::PE_ARCHITECTURE::x86)
-		.value("X64", mana::PE::PE_ARCHITECTURE::x64);
+		.value("X64", mana::PE::PE_ARCHITECTURE::x64)
+		.value("ARM64", mana::PE::PE_ARCHITECTURE::arm64);
 
 	py::class_<mana::import_lookup_table, mana::pimport_lookup_table>(m, "ImportEntry")
 		.def_readonly("thunk_offset", &mana::import_lookup_table::ThunkOffset)

@@ -506,3 +506,73 @@ def test_directory_status_and_structured_diagnostics():
     assert not pe.native.diagnostics
     struct.pack_into("<I", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[6].get_file_offset() + 4, 1)
     assert m.PE.from_bytes(data).directory_info[6]["status"] == "invalid"
+
+
+def arm64_image():
+    data, pe = image()
+    struct.pack_into("<H", data, pe.FILE_HEADER.get_field_absolute_offset("Machine"), 0xaa64)
+    rva = directory(pe, 3)[0]
+    pos = pe.get_offset_from_rva(rva)
+    struct.pack_into("<I", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[3].get_file_offset() + 4, 32)
+    packed = (6 << 23) | (3 << 21) | (1 << 20) | (2 << 16) | (1 << 13) | (8 << 2)
+    struct.pack_into("<8I", data, pos, 0x1000, packed | 1, 0x1020, packed | 2,
+                     0x1040, rva + 32, 0x1060, rva + 32)
+    # Extended header, one epilog scope, two code words and a handler RVA.
+    struct.pack_into("<III8sI", data, pos + 32, (1 << 20) | 8, (2 << 16) | 1,
+                     (2 << 22) | 5, bytes.fromhex("c0af 42 24 e4 e3e3e3"), 0x1100)
+    return data, pos
+
+
+def test_arm64_exception_views():
+    data, pos = arm64_image()
+    pe = pefile.PE(data=data)
+    records = pe.native.exceptions
+    assert pe.native.directory_info[3]["status"] == "parsed"
+    assert records[2]["unwind_info"] is records[3]["unwind_info"]
+    assert records[2]["unwind_info"]["offset"] == pos + 32
+    assert pe.native.architecture == m.PEArchitecture.ARM64
+    first, fragment, full, shared = pe.DIRECTORY_ENTRY_EXCEPTION
+    assert first.struct.sizeof() == 8
+    assert first.struct.UnwindData == records[0]["unwind_data"]
+    assert first.EndAddress == 0x1020 and first.unwindinfo.FrameSize == 96
+    assert fragment.unwindinfo.Flag == 2 and fragment.unwindinfo.FileOffset == pos + 12
+    assert fragment.unwindinfo.FloatRegisters == fragment.unwindinfo.IntegerRegisters == 2
+    assert fragment.unwindinfo.H and fragment.unwindinfo.CR == 3
+    info = full.unwindinfo
+    assert shared.unwindinfo is info and info.ExceptionHandler == 0x1100
+    assert info.Epilogs == [(20, 2)] and info.EpilogIndex is None
+    assert [code.Operation for code in info.UnwindCodes] == ["alloc_m", "save_fplr", "save_r19r20_x", "end"]
+    assert info.UnwindCodes[0].Allocation == 2800
+    assert info.UnwindCodes[0].Bytes == bytes.fromhex("c0af")
+    summary = pe.report(dump="summary")["Summary"]
+    assert summary["Architecture"] == "IMAGE_FILE_MACHINE_ARM64"
+    assert summary["ARM64 unwind records"] == "2 full, 1 packed, 1 packed fragments"
+
+
+@pytest.mark.parametrize("index,word", [
+    (32, (1 << 18) | 8),  # reserved version
+    (36, 0xffffff),  # truncated extended data
+    (40, (1 << 22) | 5),  # epilog points inside alloc_m
+    (48, 0xe0e3e3e3),  # missing terminator, truncated alloc_l
+])
+def test_bad_arm64_xdata_keeps_packed_entries(index, word):
+    data, pos = arm64_image()
+    struct.pack_into("<I", data, pos + index, word)
+    native = m.PE.from_bytes(data)
+    assert len(native.exceptions) == 2
+    assert native.directory_info[3]["status"] == "partial"
+    assert any(d["directory"] == 3 and "ARM64" in d["message"] for d in native.diagnostics)
+
+
+def test_arm64_single_epilog_and_instruction_boundaries():
+    data, pos = arm64_image()
+    # Chained sequence followed by an epilog sharing the parent's suffix.
+    header = 8 | (1 << 21) | (6 << 22) | (3 << 27)
+    code = bytes.fromhex("e5 fc e0000100 e208 e1 e4 0000")
+    struct.pack_into("<I12s", data, pos + 32, header, code)
+    info = pefile.PE(data=data).DIRECTORY_ENTRY_EXCEPTION[2].unwindinfo
+    assert info.EpilogIndex == 6 and not info.Epilogs
+    assert [op.Operation for op in info.UnwindCodes] == [
+        "end_c", "pac_sign_lr", "alloc_l", "add_fp", "set_fp", "end"
+    ]
+    assert info.UnwindCodes[2].Allocation == 4096

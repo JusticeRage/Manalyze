@@ -1027,6 +1027,17 @@ class PE:
         shared = {}
         by_begin = {}
         for record in self.native.exceptions:
+            if record.get("architecture") == "arm64":
+                rf = Structure("RUNTIME_FUNCTION_ARM64", record["offset"], "I:BeginAddress I:UnwindData", self._data)
+                raw = record["unwind_info"]
+                if raw["flag"]:
+                    info = self._arm64_unwind(raw)
+                else:
+                    if raw["offset"] not in shared:
+                        shared[raw["offset"]] = self._arm64_unwind(raw)
+                    info = shared[raw["offset"]]
+                functions.append(_View(struct=rf, EndAddress=record["end_address"], unwindinfo=info))
+                continue
             rf = Structure("RUNTIME_FUNCTION", record["offset"],
                            "I:BeginAddress I:EndAddress I:UnwindData", self._data)
             if record["unwind_info"] and rf.UnwindData not in shared:
@@ -1040,6 +1051,17 @@ class PE:
                 if info.get_chained_function_entry() is None:
                     self._warn(f"Missing chained runtime function at {info.FunctionEntry:#x}")
         return functions
+
+    @staticmethod
+    def _arm64_unwind(raw):
+        fields = dict(Flag=raw["flag"], FunctionLength=raw["function_length"], FileOffset=raw["offset"])
+        if raw["flag"]:
+            return _View(**fields, FrameSize=raw["frame_size"], IntegerRegisters=raw["integer_registers"],
+                         FloatRegisters=raw["float_registers"], CR=raw["chain_return"], H=raw["homes_parameters"])
+        codes = [_View(Index=i, Operation=op, Bytes=raw["bytecode"][i:i + size], Allocation=allocation)
+                 for i, size, op, allocation in raw["codes"]]
+        return _View(**fields, Version=raw["version"], ExceptionHandler=raw["handler"],
+                     EpilogIndex=raw["single_epilog_index"], Epilogs=raw["epilogs"], UnwindCodes=codes)
 
     def _unwind(self, raw):
         slots = raw["slots"]
