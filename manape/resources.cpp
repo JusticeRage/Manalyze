@@ -122,8 +122,8 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 		return resource_directory_result::read_error;
 	}
 
-	const std::uint64_t root_offset =
-		rva_to_offset(_ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress);
+	const auto [root_offset, available] =
+		_file_span(_ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress);
 	if (!root_offset ||
 		relative_offset > std::numeric_limits<std::uint64_t>::max() - root_offset) {
 		CAPPED_LOGGING_ERROR
@@ -133,7 +133,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 		return resource_directory_result::read_error;
 	}
 	const auto size_hint = _ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].Size;
-	const auto limit = size_hint ? std::min(_file_size, root_offset + size_hint) : _file_size;
+	const auto limit = root_offset + (size_hint ? std::min<std::uint64_t>(available, size_hint) : available);
 	const std::uint64_t target = root_offset + relative_offset;
 	dir.FileOffset = target;
 	if (!fits_file_range(target, IMAGE_RESOURCE_DIRECTORY_SIZE, limit) ||
@@ -341,10 +341,10 @@ bool PE::_parse_resources()
 					_resources_partial = true;
 					continue;
 				}
-				const std::uint64_t data_entry_offset = rva_to_offset(data_entry_rva);
+				const auto [data_entry_offset, available] = _file_span(data_entry_rva);
 				if (!data_entry_offset ||
 					(directory.Size && !fits_file_range((*it3)->OffsetToData, IMAGE_RESOURCE_DATA_ENTRY_SIZE, directory.Size)) ||
-					!fits_file_range(data_entry_offset, IMAGE_RESOURCE_DATA_ENTRY_SIZE, _file_size) ||
+					available < IMAGE_RESOURCE_DATA_ENTRY_SIZE ||
 					!seek_absolute(_file_handle.get(), data_entry_offset))
 				{
 					CAPPED_LOGGING_ERROR
@@ -397,8 +397,11 @@ bool PE::_parse_resources()
 					r_language = *nt::translate_to_flag((*it3)->NameOrId, nt::LANG_IDS);
 				}
 
-				std::uint64_t payload_offset = rva_to_offset(entry.OffsetToData);
-				if (!payload_offset)
+				const auto payload = _file_span(entry.OffsetToData);
+				std::uint64_t payload_offset = payload.offset;
+				// A legacy direct file offset may have no RVA mapping. A virtual
+				// tail has a mapping but cannot supply any resource bytes.
+				if (!payload.size && !get_section_by_rva(entry.OffsetToData))
 				{
 					CAPPED_LOGGING_WARNING
 					PRINT_WARNING << "Could not locate the section containing resource ";
@@ -411,6 +414,13 @@ bool PE::_parse_resources()
 					std::cerr << ". Trying to use the RVA as an offset..." << DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
 					payload_offset = entry.OffsetToData;
+				}
+				else if (entry.Size > payload.size) {
+					CAPPED_LOGGING_ERROR
+					PRINT_ERROR << "Resource payload exceeds file-backed section data." << std::endl;
+					CAPPED_LOGGING_END
+					_resources_partial = true;
+					continue;
 				}
 				if (payload_offset > std::numeric_limits<std::uint32_t>::max() ||
 					!fits_file_range(payload_offset, entry.Size, _file_size)) {

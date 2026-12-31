@@ -295,13 +295,6 @@ public:
 											   const std::optional<std::string>& dll_name_regexp = std::nullopt,
 											   bool  case_sensitivity = false) const;
 
-	/**
-	*	@brief	Translates a Relative Virtual Address into an offset in the file.
-	*
-	*	@param	std::uint32_t rva The RVA to translate
-	*
-	*	@return	The corresponding offset in the file, or 0 if the RVA could not be translated.
-	*/
 	const std::vector<section_layout>& get_section_layouts() const { return _layouts; }
 	DECLSPEC std::optional<std::uint64_t> mapped_offset(std::uint64_t rva) const;
 	DECLSPEC std::optional<std::uint64_t> mapped_rva(std::uint64_t offset) const;
@@ -312,6 +305,7 @@ public:
 		return align_down(value, section < 4096 ? file : section);
 	}
 
+	// Translate an on-disk RVA. Zero indicates that no file offset is available.
 	DECLSPEC unsigned int rva_to_offset(std::uint64_t rva) const;
 	DECLSPEC unsigned int offset_to_rva(std::uint64_t offset) const;
 
@@ -618,6 +612,12 @@ private:
 	 *	@return	The corresponding offset in the file, or 0 if the VA could not be translated.
 	 */
 	unsigned int _va_to_offset(std::uint64_t va) const;
+
+	// One contiguous file-backed range. Zero-filled image tails have no bytes.
+	struct file_span {
+		std::uint64_t offset = 0, size = 0;
+	};
+	file_span _file_span(std::uint64_t rva) const;
 
 	/**
 	 *	@brief	Moves the file cursor to the target directory.

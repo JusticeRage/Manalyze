@@ -501,7 +501,8 @@ declared extent are zero.
 
 Methods:
 
-- ``rva_to_offset(rva)``: translate a RVA to a file offset.
+- ``rva_to_offset(rva)`` returns the file offset for an RVA. Zero indicates
+  either the start of the file or an RVA with no file backing.
 - ``offset_to_rva(offset)``: translate a file offset to a RVA.
 - ``raw_bytes(size=INT_MAX)``: return the file bytes (up to ``size``).
 - ``overlay_bytes(size=INT_MAX)``: return overlay bytes or ``None``.
@@ -510,7 +511,9 @@ Methods:
 - ``get_memory_mapped_image(max_virtual_address=0x10000000)`` returns the
   headers and aligned raw sections without rebasing. The limit bounds
   both the output size and the work spent copying overlapping sections.
-- ``get_data(rva, size)``: read bytes at a RVA or return ``None``.
+- ``get_data(rva, size)`` reads up to ``size`` bytes, stopping at the end of
+  the headers, the section's raw data, or the file. It returns ``None`` for
+  an RVA in a section's zero-filled tail.
 - ``get_bytes_at_offset(offset, size)``: read bytes at a file offset or return ``None``.
 - ``imported_dlls()``: list of imported DLL names.
 - ``imported_functions(dll)``: list of imported functions for a DLL.

@@ -909,9 +909,12 @@ class PE:
 
     def _relocations(self):
         directory = self.OPTIONAL_HEADER.DATA_DIRECTORY[5]
+        source = self.native.directory_info[5]["offset"]
+        if source is None:
+            return []
         offset = self.get_offset_from_rva(directory.VirtualAddress)
         # Preserve the loaded-image view when raw and adjusted layouts differ.
-        if offset != self.native.rva_to_offset(directory.VirtualAddress):
+        if offset != source:
             blocks, complete = self.native.read_relocation_blocks(offset, directory.Size)
             if not complete:
                 self._warn("Incomplete mapped relocation range")

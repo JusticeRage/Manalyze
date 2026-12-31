@@ -600,3 +600,58 @@ def test_truncated_vc_feature_is_not_a_legacy_record(size):
     parsed = m.PE.from_bytes(data)
     assert parsed.directory_info[6]["status"] == "partial"
     assert "vc_feature" not in parsed.debug_info[1]
+
+
+def test_virtual_tail_cannot_alias_following_file_bytes():
+    data, pe = image()
+    section = pe.sections[2]
+    tail = section.VirtualAddress + section.SizeOfRawData
+    following = section.PointerToRawData + section.SizeOfRawData
+    assert following == pe.sections[3].PointerToRawData
+    assert pe.native.rva_to_offset(tail - 1) == following - 1
+    assert pe.native.get_data(tail - 1, 8) == data[following-1:following]
+    assert pe.native.rva_to_offset(tail) == 0
+    assert pe.native.get_data(tail, 4) is None
+    assert pe.native.get_bytes_at_offset(following, 4) == data[following:following+4]
+    # The next section on disk has its own, different RVA.
+    assert pe.native.rva_to_offset(pe.sections[3].VirtualAddress) == following
+
+
+@pytest.mark.parametrize("index,size", [(0, 40), (2, 16), (5, 12), (6, 28), (9, 40), (10, 64)])
+def test_virtual_only_directory_has_no_source_offset(index, size):
+    data, pe = image()
+    section = pe.sections[2]
+    tail = section.VirtualAddress + section.SizeOfRawData
+    struct.pack_into("<II", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[index].get_file_offset(), tail, size)
+    if index == 5:
+        # Valid-looking relocation bytes belong to the next section on disk.
+        struct.pack_into("<IIHH", data, pe.sections[3].PointerToRawData, 0x1000, 12, 0x3008, 0)
+    parsed = pefile.PE(data=data)
+    status = parsed.native.directory_info[index]
+    assert status["offset"] is None and status["status"] == "invalid"
+    assert status["records"] == 0
+    assert not hasattr(parsed, pefile.DIRECTORY_ENTRY[index][len("IMAGE_"):])
+
+
+def test_directory_root_cannot_straddle_a_virtual_tail():
+    data, pe = image()
+    section = pe.sections[2]
+    tail = section.VirtualAddress + section.SizeOfRawData
+    struct.pack_into("<II", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[6].get_file_offset(), tail - 27, 28)
+    parsed = m.PE.from_bytes(data)
+    assert parsed.directory_info[6]["status"] == "invalid"
+    assert not parsed.debug_info
+
+
+def test_resource_in_zero_fill_is_not_a_direct_offset():
+    data, pe = image()
+    section = pe.sections[0]
+    tail = section.VirtualAddress + section.SizeOfRawData
+    assert tail + 16 < len(data)
+    struct.pack_into("<I", data, section.get_field_absolute_offset("Misc_VirtualSize"), section.SizeOfRawData + 16)
+    root = pefile.PE(data=data).DIRECTORY_ENTRY_RESOURCE
+    leaf = root.entries[0].directory.entries[0].directory.entries[0].data.struct
+    struct.pack_into("<II", data, leaf.get_file_offset(), tail, 16)
+    native = m.PE.from_bytes(data)
+    assert not native.resources and native.resources_partial
+    assert any("file-backed" in message for message in native.warnings)

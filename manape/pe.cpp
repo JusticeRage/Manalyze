@@ -901,8 +901,12 @@ bool PE::_parse_debug()
 
 	unsigned int size = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
 	size_t payload_budget = 4 * 1024 * 1024;
-	const auto number_of_entries = std::min<unsigned int>(
-		_ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG].Size / size, 65536);
+	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG];
+	const auto available = _file_span(directory.VirtualAddress).size;
+	if (directory.Size > available) {
+		PRINT_WARNING << "Truncated debug directory." << std::endl;
+	}
+	const auto number_of_entries = std::min<std::uint64_t>({directory.Size / size, available / size, 65536});
 
 	for (unsigned int i = 0 ; i < number_of_entries ; ++i)
 	{
@@ -1111,34 +1115,34 @@ std::optional<std::uint64_t> PE::mapped_rva(std::uint64_t offset) const
 	return std::nullopt;
 }
 
-unsigned int PE::rva_to_offset(std::uint64_t rva) const
+PE::file_span PE::_file_span(std::uint64_t rva) const
 {
-	if (!_ioh) // Image Optional Header was not parsed.
-	{
-		PRINT_ERROR << "Tried to convert a RVA into an offset, but ImageOptionalHeader was not parsed!"
-					<< DEBUG_INFO_INSIDEPE << std::endl;
-		return 0;
-	}
-
-	// RVAs inside headers map directly to file offsets.
-	if (rva < _ioh->SizeOfHeaders) {
-		return static_cast<unsigned int>(rva & 0xFFFFFFFF);
-	}
-
-	// Special case: PE with no sections
-	if (_sections.empty()) {
-		return rva & 0xFFFFFFFF; // If the file is bigger than 4GB, this assumption may not be true.
+	if (!_ioh || rva > UINT32_MAX) return {};
+	if (rva < _ioh->SizeOfHeaders || _sections.empty()) {
+		const auto end = _sections.empty() ? _file_size : std::min<std::uint64_t>(_file_size, _ioh->SizeOfHeaders);
+		if (rva >= end) return {};
+		return {rva, end - rva};
 	}
 
 	const auto section = find_section(static_cast<unsigned int>(rva), _sections);
-	if (rva > UINT32_MAX || !section) return 0;
+	if (!section) return {};
+	const auto delta = rva - section->get_virtual_address();
+	const auto size = section->get_size_of_raw_data();
+	if (delta >= size) return {};
 	const auto raw = section->get_pointer_to_raw_data();
 	const auto aligned = align_down(raw, _ioh->FileAlignment);
 	if (raw != aligned) {
 		PRINT_WARNING << "The PE's sections are not aligned to its reported FileAlignment. "
 					  << "It was almost certainly crafted manually." << DEBUG_INFO_INSIDEPE << std::endl;
 	}
-	return static_cast<unsigned int>(rva - section->get_virtual_address() + aligned);
+	const auto offset = aligned + delta;
+	if (offset > UINT32_MAX || offset >= _file_size) return {};
+	return {offset, std::min(size - delta, _file_size - offset)};
+}
+
+unsigned int PE::rva_to_offset(std::uint64_t rva) const
+{
+	return static_cast<unsigned int>(_file_span(rva).offset);
 }
 
 // ----------------------------------------------------------------------------
@@ -1225,11 +1229,9 @@ shared_bytes PE::get_bytes_at_offset(std::uint64_t offset, size_t size) const
 
 shared_bytes PE::get_data(std::uint64_t rva, size_t size) const
 {
-	unsigned int offset = rva_to_offset(rva);
-	if (offset == 0 && rva != 0) {
-		return nullptr;
-	}
-	return get_bytes_at_offset(offset, size);
+	const auto span = _file_span(rva);
+	if (!span.size || (!span.offset && rva)) return nullptr;
+	return get_bytes_at_offset(span.offset, static_cast<size_t>(std::min<std::uint64_t>(size, span.size)));
 }
 
 // ----------------------------------------------------------------------------
@@ -1290,8 +1292,8 @@ bool PE::_reach_directory(int directory, std::uint64_t minimum_size,
 			<< DEBUG_INFO_INSIDEPE << std::endl;
 		return false;
 	}
-	const std::uint64_t offset = rva_to_offset(entry.VirtualAddress);
-	if (!offset || offset > _file_size || minimum_size > _file_size - offset ||
+	const auto [offset, available] = _file_span(entry.VirtualAddress);
+	if (!offset || minimum_size > available ||
 		offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 		fseek(_file_handle.get(), static_cast<long>(offset), SEEK_SET)) {
 		PRINT_ERROR << "Invalid " << name << " bounds."
@@ -1394,9 +1396,8 @@ bool PE::_parse_exports()
 		return true; // No exports
 	}
 
-	const std::uint64_t functions_offset = rva_to_offset(_ied->AddressOfFunctions);
-	if (!functions_offset || functions_offset > _file_size ||
-		_ied->NumberOfFunctions > (_file_size - functions_offset) / sizeof(std::uint32_t) ||
+	const auto [functions_offset, functions_available] = _file_span(_ied->AddressOfFunctions);
+	if (!functions_offset || _ied->NumberOfFunctions > functions_available / sizeof(std::uint32_t) ||
 		functions_offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 		fseek(_file_handle.get(), static_cast<long>(functions_offset), SEEK_SET)) {
 		PRINT_ERROR << "Invalid export address table extent." << DEBUG_INFO_INSIDEPE << std::endl;
@@ -1460,17 +1461,15 @@ bool PE::_parse_exports()
     }
 
 	// Associate possible exported names with the RVAs we just obtained. First, read the name and ordinal table.
-	const std::uint64_t names_offset = rva_to_offset(_ied->AddressOfNames);
-	const std::uint64_t ords_offset = rva_to_offset(_ied->AddressOfNameOrdinals);
+	const auto [names_offset, names_available] = _file_span(_ied->AddressOfNames);
+	const auto [ords_offset, ords_available] = _file_span(_ied->AddressOfNameOrdinals);
 	const std::uint64_t count = _ied->NumberOfNames;
-	if (!names_offset || names_offset > _file_size ||
-		count > (_file_size - names_offset) / sizeof(std::uint32_t)) {
+	if (!names_offset || count > names_available / sizeof(std::uint32_t)) {
 		PRINT_ERROR << "Invalid export name-pointer table extent."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
-	if (!ords_offset || ords_offset > _file_size ||
-		count > (_file_size - ords_offset) / sizeof(std::uint16_t)) {
+	if (!ords_offset || count > ords_available / sizeof(std::uint16_t)) {
 		PRINT_ERROR << "Invalid export ordinal table extent."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
@@ -1560,7 +1559,12 @@ bool PE::_parse_relocations()
 		return true;
 	}
 
-	unsigned int remaining_size = _ioh->directories[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+	const auto available = _file_span(directory.VirtualAddress).size;
+	if (directory.Size > available) {
+		PRINT_WARNING << "Truncated relocation directory." << std::endl;
+	}
+	auto remaining_size = std::min<std::uint64_t>(directory.Size, available);
 	constexpr unsigned int header_size = 2 * sizeof(std::uint32_t);
 	while (remaining_size > 0)
 	{
@@ -1741,20 +1745,12 @@ bool PE::_parse_config()
 	}
 
 	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
-	const std::uint64_t root_offset = rva_to_offset(directory.VirtualAddress);
+	const auto [root_offset, available] = _file_span(directory.VirtualAddress);
 	// Some PE32 linkers advertise the XP-era 64-byte directory even when
 	// the structure has later fields. Never extend beyond its backing region.
 	const bool legacy = _ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") && directory.Size == 64;
-	std::uint64_t available = root_offset < _ioh->SizeOfHeaders ? _ioh->SizeOfHeaders - root_offset : 0;
-	for (const auto& section : _sections) {
-		const auto delta = root_offset - section->get_pointer_to_raw_data();
-		if (delta < section->get_size_of_raw_data()) {
-			available = section->get_size_of_raw_data() - delta;
-			break;
-		}
-	}
 	const auto effective_extent = std::min<std::uint64_t>({config.Size, legacy ? config.Size : directory.Size,
-		available, _file_size - root_offset});
+		available});
 	if (effective_extent < sizeof(config.Size)) return true;
 	const std::uint64_t architecture_field_size =
 		_ioh->Magic == nt::IMAGE_OPTIONAL_HEADER_MAGIC.at("PE32") ? 4 : 8;
