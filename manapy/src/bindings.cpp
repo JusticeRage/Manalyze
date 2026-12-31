@@ -621,6 +621,12 @@ PYBIND11_MODULE(_manalyze, m)
 		});
 
 	py::class_<mana::exported_function, mana::pexported_function>(m, "ExportedFunction")
+		.def_readonly("name_offset", &mana::exported_function::NameOffset)
+		.def_readonly("ordinal_offset", &mana::exported_function::OrdinalOffset)
+		.def_readonly("address_offset", &mana::exported_function::AddressOffset)
+		.def_readonly("forwarder_offset", &mana::exported_function::ForwardOffset)
+		.def_property_readonly("name_bytes", [](const mana::exported_function& e) { return py::bytes(e.Name); })
+		.def_property_readonly("forwarder_bytes", [](const mana::exported_function& e) { return py::bytes(e.ForwardName); })
 		.def_readonly("ordinal", &mana::exported_function::Ordinal)
 		.def_readonly("address", &mana::exported_function::Address)
 		.def_readonly("name", &mana::exported_function::Name)
@@ -734,6 +740,13 @@ PYBIND11_MODULE(_manalyze, m)
 		                         const std::optional<std::string>& dll_regex, bool case_sensitive) {
 			return string_list(pe.find_imports(func_regex, dll_regex, case_sensitive));
 		}, py::arg("function_regex"), py::arg("dll_regex") = py::none(), py::arg("case_sensitive") = false)
+		.def_property_readonly("has_export_directory", [](const mana::PE& pe) {
+			return pe.get_export_directory().has_value();
+		})
+		.def_property_readonly("export_module_name", [](const mana::PE& pe) {
+			const auto& dir = pe.get_export_directory();
+			return py::bytes(dir ? dir->NameStr : "");
+		})
 		.def_property_readonly("exports", [](const mana::PE& pe) {
 			py::list out;
 			auto exports = pe.get_exports();

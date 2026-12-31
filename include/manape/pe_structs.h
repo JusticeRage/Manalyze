@@ -193,6 +193,7 @@ typedef struct exported_function_t
 	std::uint32_t Address;
 	std::string		Name;
 	std::string		ForwardName;
+	std::uint64_t AddressOffset = 0, OrdinalOffset = 0, NameOffset = 0, ForwardOffset = 0;
 } exported_function;
 typedef std::shared_ptr<exported_function> pexported_function;
 

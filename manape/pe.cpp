@@ -1281,6 +1281,16 @@ bool PE::_parse_exports()
 		return true; // No exports
 	}
 
+	const std::uint64_t functions_offset = rva_to_offset(_ied->AddressOfFunctions);
+	if (!functions_offset || functions_offset > _file_size ||
+		_ied->NumberOfFunctions > (_file_size - functions_offset) / sizeof(std::uint32_t) ||
+		functions_offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
+		fseek(_file_handle.get(), static_cast<long>(functions_offset), SEEK_SET)) {
+		PRINT_ERROR << "Invalid export address table extent." << DEBUG_INFO_INSIDEPE << std::endl;
+		_ied.reset();
+		return true;
+	}
+
 	// A missing DLL name does not invalidate the independent function table.
 	unsigned int offset = rva_to_offset(_ied->Name);
 	if (!_ied->Name || !offset || !utils::read_string_at_offset(_file_handle.get(), offset, _ied->NameStr))
@@ -1288,16 +1298,13 @@ bool PE::_parse_exports()
 		PRINT_WARNING << "Could not read the exported DLL name." << DEBUG_INFO_INSIDEPE << std::endl;
 	}
 
-	// Get the address and ordinal of each exported function
-	offset = rva_to_offset(_ied->AddressOfFunctions);
-	if (!offset || fseek(_file_handle.get(), offset, SEEK_SET))
-	{
-		PRINT_ERROR << "Could not reach exported functions address table."
-					<< DEBUG_INFO_INSIDEPE << std::endl;
-		return true;
+	// Name ordinals are 16-bit indices into the address table, including holes.
+	std::vector<pexported_function> slots;
+	const auto slot_count = std::min<std::uint32_t>(_ied->NumberOfFunctions, 65536);
+	if (slot_count < _ied->NumberOfFunctions) {
+		PRINT_WARNING << "Export address table limit reached." << std::endl;
 	}
-
-	for (unsigned int i = 0 ; i < _ied->NumberOfFunctions ; ++i)
+	for (unsigned int i = 0 ; i < slot_count ; ++i)
 	{
 		pexported_function ex = std::make_shared<exported_function>();
 		if (4 != fread(&(ex->Address), 1, 4, _file_handle.get()))
@@ -1314,6 +1321,9 @@ bool PE::_parse_exports()
 			break;
 		}
 		ex->Ordinal = static_cast<std::uint32_t>(ordinal);
+		ex->AddressOffset = functions_offset + 4ULL*i;
+		slots.push_back(ex);
+		if (!ex->Address) continue;
 
 		// If the address is located in the export directory, then it is a forwarded export.
 		image_data_directory export_dir = _ioh->directories[IMAGE_DIRECTORY_ENTRY_EXPORT];
@@ -1321,6 +1331,7 @@ bool PE::_parse_exports()
 		if (ex->Address > export_dir.VirtualAddress && ex->Address < export_end)
 		{
 			offset = rva_to_offset(ex->Address);
+			ex->ForwardOffset = offset;
 			if (!offset || !utils::read_string_at_offset(_file_handle.get(), offset, ex->ForwardName))
 			{
 				PRINT_ERROR << "Could not read a forwarded export name." << DEBUG_INFO_INSIDEPE << std::endl;
@@ -1352,6 +1363,10 @@ bool PE::_parse_exports()
 		return true;
 	}
 
+	if (count > 65536) {
+		PRINT_WARNING << "Export name table limit reached." << std::endl;
+		return true;
+	}
 	std::vector<std::uint32_t> names;
 	std::vector<std::uint16_t> ords;
 	try
@@ -1395,16 +1410,28 @@ bool PE::_parse_exports()
 		return true;
 	}
 
-	// Now match the names with with the exported addresses.
-	for (unsigned int i = 0 ; i < _ied->NumberOfNames ; ++i)
-	{
+	// Keep every alias in name-pointer order, then append ordinal-only exports.
+	std::vector<pexported_function> symbols;
+	for (size_t i = 0; i < names.size(); ++i) {
 		offset = rva_to_offset(names[i]);
-		if (!offset || ords[i] >= _exports.size() || !utils::read_string_at_offset(_file_handle.get(), offset, _exports.at(ords[i])->Name))
-		{
-			PRINT_ERROR << "Could not match an export name with its address!" << DEBUG_INFO_INSIDEPE << std::endl;
-			return true;
-		}
+		if (ords[i] >= slots.size() || !slots[ords[i]]->Address || !offset) continue;
+		auto& slot = slots[ords[i]];
+		std::string name;
+		// An empty string still occupies a name-table slot.
+		if (offset >= _file_size || offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
+			fseek(_file_handle.get(), static_cast<long>(offset), SEEK_SET) ||
+			!read_bounded_ascii_string(_file_handle.get(), std::min<std::uint64_t>(_file_size - offset, 4096), name))
+			continue;
+		auto symbol = slot->NameOffset ? std::make_shared<exported_function>(*slot) : slot;
+		symbol->Name = std::move(name);
+		symbol->OrdinalOffset = ords_offset + 2*i;
+		symbol->NameOffset = offset;
+		symbols.push_back(symbol);
 	}
+	for (const auto& slot : _exports) {
+		if (!slot->NameOffset) symbols.push_back(slot);
+	}
+	_exports.swap(symbols);
 	return true;
 }
 

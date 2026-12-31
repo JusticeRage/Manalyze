@@ -691,50 +691,23 @@ class PE:
         return libraries
 
     def _exports(self, forwarded_only=False):
+        if not self.native.has_export_directory:
+            return None
         desc = Structure("IMAGE_EXPORT_DIRECTORY", self._directory_offset(0),
                          "I:Characteristics I:TimeDateStamp H:MajorVersion H:MinorVersion I:Name "
                          "I:Base I:NumberOfFunctions I:NumberOfNames I:AddressOfFunctions "
                          "I:AddressOfNames I:AddressOfNameOrdinals", self._data)
         if desc.all_zeroes():
             return None
-        functions = self.get_offset_from_rva(desc.AddressOfFunctions)
-        exports = {item.ordinal: item for item in self.native.exports if item.address}
         symbols = []
-        named = set()
-
-        def append(item, name=None, ordinal_offset=None, name_offset=None):
-            if forwarded_only and not item.forward_name:
-                return
-            symbols.append(_View(name=name, address=item.address, ordinal=item.ordinal,
-                                 ordinal_offset=ordinal_offset, name_offset=name_offset,
-                                 address_offset=functions + 4*(item.ordinal - desc.Base),
-                                 forwarder=item.forward_name.encode() if item.forward_name else None,
-                                 forwarder_offset=self.get_offset_from_rva(item.address) if item.forward_name else None))
-
-        # Named exports follow the name pointer table, including aliases. The
-        # remaining nonempty slots follow function table order.
-        if desc.NumberOfNames:
-            ordinals = self.get_offset_from_rva(desc.AddressOfNameOrdinals)
-            pointers = self.get_offset_from_rva(desc.AddressOfNames)
-            for i in range(min(desc.NumberOfNames, 65536)):
-                index = self.get_word_from_offset(ordinals + 2*i)
-                pointer = self.get_dword_from_offset(pointers + 4*i)
-                if index is None or pointer is None:
-                    break
-                item = exports.get(desc.Base + index)
-                if item is None:
-                    continue
-                name = self.get_string_at_rva(pointer, 4096)
-                append(item, name, ordinals + 2*i, self.get_offset_from_rva(pointer))
-                named.add(item.ordinal)
-        for ordinal, item in exports.items():
-            if ordinal not in named:
-                append(item)
-        try:
-            module_name = self.get_string_at_rva(desc.Name, 512) if desc.Name else None
-        except PEFormatError:
-            module_name = None
-        return _View(struct=desc, name=module_name, symbols=symbols)
+        for item in self.native.exports:
+            if forwarded_only and not item.forwarder_bytes:
+                continue
+            symbols.append(_View(name=item.name_bytes if item.name_offset else None, address=item.address, ordinal=item.ordinal,
+                                 ordinal_offset=item.ordinal_offset or None, name_offset=item.name_offset or None,
+                                 address_offset=item.address_offset, forwarder=item.forwarder_bytes or None,
+                                 forwarder_offset=item.forwarder_offset or None))
+        return _View(struct=desc, name=self.native.export_module_name or None, symbols=symbols)
 
     def parse_sections(self, offset):
         expected = self.OPTIONAL_HEADER.get_file_offset() + self.FILE_HEADER.SizeOfOptionalHeader

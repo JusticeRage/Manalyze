@@ -234,6 +234,8 @@ public:
 		return _ioh;
 	}
 
+	const std::optional<image_export_directory>& get_export_directory() const { return _ied; }
+
 	DECLSPEC shared_resources get_resources() const {
 		return _initialized? std::make_shared<std::vector<pResource> >(_resource_table) : shared_resources();
 	}

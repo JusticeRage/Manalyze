@@ -303,6 +303,16 @@ def test_multiple_delay_descriptors():
     assert [i.name for i in first.imports] == [i.name for i in second.imports]
 
 
+def test_invalid_export_address_table():
+    data = bytearray(Path("testfiles/manatest2.exe").read_bytes())
+    desc = pefile.PE(data=data).DIRECTORY_ENTRY_EXPORT.struct
+    struct.pack_into("<I", data, desc.get_field_absolute_offset("NumberOfFunctions"), 0xffffffff)
+    parsed = pefile.PE(data=data)
+    assert not parsed.native.has_export_directory
+    assert not hasattr(parsed, "DIRECTORY_ENTRY_EXPORT")
+    assert any("export address table extent" in warning for warning in parsed.get_warnings())
+
+
 def test_export_name_order_holes_and_aliases():
     data = bytearray(Path("testfiles/manatest2.exe").read_bytes())
     pe = pefile.PE(data=data)
@@ -316,8 +326,16 @@ def test_export_name_order_holes_and_aliases():
                      rva+40, rva+42, rva+44, 2, 0, 2)
     data[offset+40:offset+46] = b"a\0b\0c\0"
     parsed = pefile.PE(data=data)
+    assert [(s.name, s.ordinal) for s in parsed.native.exports] == [("a", 3), ("b", 1), ("c", 3), ("", 4)]
+    assert parsed.native.exports[2].ordinal_offset == offset + 32
+    assert parsed.native.exports[0].address_offset == parsed.native.exports[2].address_offset == offset + 8
     assert [(s.name, s.ordinal) for s in parsed.DIRECTORY_ENTRY_EXPORT.symbols] == [
         (b"a", 3), (b"b", 1), (b"c", 3), (None, 4)]
+    data[offset+40] = 0
+    empty = pefile.PE(data=data).DIRECTORY_ENTRY_EXPORT.symbols
+    assert empty[0].name == b"" and empty[0].name_offset == offset + 40
+    assert empty[-1].name is None and empty[-1].name_offset is None
+    data[offset+40] = ord("a")
     reference = pytest.importorskip("pefile")
     assert parsed.get_exphash() == reference.PE(data=bytes(data)).get_exphash()
 
