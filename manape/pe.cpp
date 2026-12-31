@@ -31,6 +31,8 @@
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
+// windows.h defines ERROR after color.h, before CAPPED_LOGGING_ERROR expands.
+#undef ERROR
 #endif
 #include <algorithm>
 #include <array>
