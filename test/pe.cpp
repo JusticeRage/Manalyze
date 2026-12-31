@@ -561,7 +561,7 @@ BOOST_AUTO_TEST_CASE(tls_larger_declared_roots_decode_only_fixed_prefix)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(tls_zero_callback_va_is_unset_and_recovers_later_directories)
+BOOST_AUTO_TEST_CASE(tls_zero_callback_va_retains_header_and_recovers_later_directories)
 {
 	auto bytes = make_tls_callbacks_pe(false, {0x401234}, true);
 	write_u32(bytes, 0x2580 + 12, 0);
@@ -569,8 +569,9 @@ BOOST_AUTO_TEST_CASE(tls_zero_callback_va_is_unset_and_recovers_later_directorie
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(),
 		"zero-tls-callback-va.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
-	BOOST_CHECK(pe->get_tls() == nullptr);
-	BOOST_CHECK_NE(errors.str().find("Could not reach the TLS callback table."),
+	BOOST_REQUIRE(pe->get_tls());
+	BOOST_CHECK(pe->get_tls()->Callbacks.empty());
+	BOOST_CHECK_EQUAL(errors.str().find("Could not reach the TLS callback table."),
 		std::string::npos);
 	BOOST_REQUIRE(pe->get_config());
 	BOOST_CHECK_EQUAL(pe->get_config()->SecurityCookie, 0x404004);

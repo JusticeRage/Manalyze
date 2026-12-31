@@ -621,21 +621,22 @@ TlsParseResult parse_tls(const ImageView& image,
 		tls.Characteristics = decode_u32(bytes.data() + 20);
 	}
 
-	if (tls.AddressOfCallbacks == 0 ||
-		tls.AddressOfCallbacks < image.image_base) {
+	const auto callbacks = tls.AddressOfCallbacks;
+	result.directory = std::move(tls);
+	if (callbacks == 0) return result;
+	if (callbacks < image.image_base) {
 		emit_diagnostic(diagnostics,
 			ParserDiagnostic::tls_callback_va_invalid);
 		return result;
 	}
 	const std::uint64_t table_rva =
-		tls.AddressOfCallbacks - image.image_base;
+		callbacks - image.image_base;
 	if (table_rva >= image.size_of_image) {
 		emit_diagnostic(diagnostics,
 			ParserDiagnostic::tls_callback_va_invalid);
 		return result;
 	}
 
-	result.directory = std::move(tls);
 	const std::size_t slot_size = pe32_plus ? 8 : 4;
 	const auto table_root = resolve_mapped_span(image, table_rva);
 	if (!table_root) {

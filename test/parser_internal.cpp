@@ -1779,7 +1779,7 @@ BOOST_AUTO_TEST_CASE(tls_rejects_undersized_and_truncated_fixed_roots)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(tls_zero_callback_va_is_unretained_and_does_no_slot_read)
+BOOST_AUTO_TEST_CASE(tls_zero_callback_va_retains_header_and_does_no_slot_read)
 {
 	auto image = make_tls_image(true, {0x1122334455667788ULL}, true, 0, 0, 0);
 	auto view = image.view();
@@ -1795,13 +1795,12 @@ BOOST_AUTO_TEST_CASE(tls_zero_callback_va_is_unretained_and_does_no_slot_read)
 
 	const auto result = parse_tls_image(view, true, 40, budget, diagnostics);
 
-	BOOST_CHECK(!result.directory);
+	BOOST_REQUIRE(result.directory);
+	BOOST_CHECK(result.directory->Callbacks.empty());
 	BOOST_CHECK(!result.exhausted);
 	BOOST_CHECK_EQUAL(budget.remaining(), 7);
 	BOOST_CHECK_EQUAL(callback_reads, 0);
-	BOOST_REQUIRE_EQUAL(diagnostics.size(), 1);
-	BOOST_CHECK(diagnostics[0] ==
-		mana::detail::ParserDiagnostic::tls_callback_va_invalid);
+	BOOST_CHECK(diagnostics.empty());
 }
 
 BOOST_AUTO_TEST_CASE(tls_rejects_invalid_callback_va_without_direct_fallback)
@@ -1823,7 +1822,8 @@ BOOST_AUTO_TEST_CASE(tls_rejects_invalid_callback_va_without_direct_fallback)
 			const auto result = parse_tls_image(image.view(), pe32_plus,
 				pe32_plus ? 40 : 24, budget, diagnostics);
 
-			BOOST_CHECK(!result.directory);
+			BOOST_REQUIRE(result.directory);
+			BOOST_CHECK(result.directory->Callbacks.empty());
 			BOOST_CHECK_EQUAL(budget.remaining(), 1);
 			BOOST_REQUIRE_EQUAL(diagnostics.size(), 1);
 			BOOST_CHECK(diagnostics[0] ==
