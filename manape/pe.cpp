@@ -87,6 +87,21 @@ bool read_bounded_utf16_string(FILE* file, std::uint64_t remaining, std::string&
 
 } // namespace
 
+// Keep the first cause independently of the bounded per-image warning log.
+void PE::_directory_issue(const char* reason, std::optional<std::uint64_t> rva,
+	std::optional<std::uint64_t> offset, bool limit)
+{
+	if (!_active_directory) return;
+	auto& info = _directory_info[*_active_directory];
+	if (info.status == directory_status::absent) return;
+	info.status = directory_status::partial;
+	info.limit_reached |= limit;
+	if (!info.reason.empty()) return;
+	info.reason = reason;
+	info.problem_rva = rva;
+	info.problem_offset = offset;
+}
+
 void PE::_record_diagnostic(bool error, const std::string& message)
 {
 	std::optional<std::uint64_t> offset;
@@ -895,15 +910,22 @@ bool PE::_parse_debug()
 	if (!_ioh || _file_handle == nullptr) {
 		return false;
 	}
-	if (!_reach_directory(IMAGE_DIRECTORY_ENTRY_DEBUG, 28, "IMAGE_DEBUG_DIRECTORY")) { // No debug information.
+	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG];
+	auto& info = _directory_info[IMAGE_DIRECTORY_ENTRY_DEBUG];
+	constexpr unsigned size = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
+	if (info.status != directory_status::absent) info.declared_slots = directory.Size / size;
+	if (!_reach_directory(IMAGE_DIRECTORY_ENTRY_DEBUG, size, "IMAGE_DEBUG_DIRECTORY")) { // No debug information.
 		return true;
 	}
 
-	unsigned int size = 6 * sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
 	size_t payload_budget = 4 * 1024 * 1024;
-	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_DEBUG];
 	const auto available = _file_span(directory.VirtualAddress).size;
+	if (directory.Size / size > 65536 && available / size > 65536)
+		_directory_issue("debug entry limit reached", directory.VirtualAddress + 65536ULL * size, {}, true);
+	if (directory.Size % size)
+		_directory_issue("incomplete debug directory entry", std::uint64_t(directory.VirtualAddress) + directory.Size - directory.Size % size);
 	if (directory.Size > available) {
+		_directory_issue("debug directory exceeds file-backed data", directory.VirtualAddress + available);
 		PRINT_WARNING << "Truncated debug directory." << std::endl;
 	}
 	const auto number_of_entries = std::min<std::uint64_t>({directory.Size / size, available / size, 65536});
@@ -931,6 +953,8 @@ bool PE::_parse_debug()
 			const bool short_feature = debug->Type == 12 && length == 16;
 			if (length < 4 || (debug->Type == 12 && !short_feature && length < 20) || length > payload_budget ||
 				offset > _file_size || length > _file_size - offset) {
+				_directory_issue(length > payload_budget ? "debug payload budget exhausted" : "invalid debug payload",
+					{}, offset, length > payload_budget);
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Invalid or oversized debug payload." << DEBUG_INFO_INSIDEPE << std::endl;
 				CAPPED_LOGGING_END
@@ -978,6 +1002,7 @@ bool PE::_parse_debug()
 				debug->SizeofData > _file_size - data_offset ||
 				fseek(_file_handle.get(), debug->PointerToRawData, SEEK_SET))
 			{
+				_directory_issue("invalid CodeView payload bounds", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid CodeView debug entry."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1001,6 +1026,7 @@ bool PE::_parse_debug()
 				signature == 0x3031424e ? 16 : 0;
 			if (fixed_size == 0 || debug->SizeofData <= fixed_size)
 			{
+				_directory_issue(fixed_size ? "truncated CodeView record" : "unrecognized CodeView signature", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid CodeView debug entry."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1250,7 +1276,7 @@ unsigned int PE::_va_to_offset(std::uint64_t va) const
 // ----------------------------------------------------------------------------
 
 bool PE::_reach_directory(int directory, std::uint64_t minimum_size,
-	const char* structure_name) const
+	const char* structure_name)
 {
 	if (_file_handle == nullptr) {
 		return false;
@@ -1288,6 +1314,7 @@ bool PE::_reach_directory(int directory, std::uint64_t minimum_size,
 	}
 
 	if (entry.Size < minimum_size) {
+		_directory_issue("directory smaller than its header", entry.VirtualAddress);
 		PRINT_ERROR << "Invalid " << name << " size."
 			<< DEBUG_INFO_INSIDEPE << std::endl;
 		return false;
@@ -1296,6 +1323,7 @@ bool PE::_reach_directory(int directory, std::uint64_t minimum_size,
 	if (!offset || minimum_size > available ||
 		offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 		fseek(_file_handle.get(), static_cast<long>(offset), SEEK_SET)) {
+		_directory_issue("directory header exceeds file-backed data", entry.VirtualAddress);
 		PRINT_ERROR << "Invalid " << name << " bounds."
 			<< DEBUG_INFO_INSIDEPE << std::endl;
 		return false;
@@ -1388,6 +1416,7 @@ bool PE::_parse_exports()
 	ied.FileOffset = rva_to_offset(_ioh->directories[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
 	_ied = ied;
 
+	_directory_info[IMAGE_DIRECTORY_ENTRY_EXPORT].declared_slots = ied.NumberOfFunctions;
 	if (_ied->Characteristics != 0) {
 		PRINT_WARNING << "IMAGE_EXPORT_DIRECTORY field Characteristics is reserved and should be 0!"
 					  << DEBUG_INFO_INSIDEPE << std::endl; // TODO: Move to structural plugin?
@@ -1400,6 +1429,7 @@ bool PE::_parse_exports()
 	if (!functions_offset || _ied->NumberOfFunctions > functions_available / sizeof(std::uint32_t) ||
 		functions_offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 		fseek(_file_handle.get(), static_cast<long>(functions_offset), SEEK_SET)) {
+		_directory_issue("export address table exceeds file-backed data", _ied->AddressOfFunctions);
 		PRINT_ERROR << "Invalid export address table extent." << DEBUG_INFO_INSIDEPE << std::endl;
 		_ied.reset();
 		return true;
@@ -1409,6 +1439,7 @@ bool PE::_parse_exports()
 	unsigned int offset = rva_to_offset(_ied->Name);
 	if (!_ied->Name || !offset || !utils::read_string_at_offset(_file_handle.get(), offset, _ied->NameStr))
 	{
+		_directory_issue("missing or unreadable export DLL name", _ied->Name);
 		PRINT_WARNING << "Could not read the exported DLL name." << DEBUG_INFO_INSIDEPE << std::endl;
 	}
 
@@ -1416,6 +1447,7 @@ bool PE::_parse_exports()
 	std::vector<pexported_function> slots;
 	const auto slot_count = std::min<std::uint32_t>(_ied->NumberOfFunctions, 65536);
 	if (slot_count < _ied->NumberOfFunctions) {
+		_directory_issue("export address table limit reached", _ied->AddressOfFunctions, {}, true);
 		PRINT_WARNING << "Export address table limit reached." << std::endl;
 	}
 	for (unsigned int i = 0 ; i < slot_count ; ++i)
@@ -1465,17 +1497,20 @@ bool PE::_parse_exports()
 	const auto [ords_offset, ords_available] = _file_span(_ied->AddressOfNameOrdinals);
 	const std::uint64_t count = _ied->NumberOfNames;
 	if (!names_offset || count > names_available / sizeof(std::uint32_t)) {
+		_directory_issue("invalid export name table", _ied->AddressOfNames);
 		PRINT_ERROR << "Invalid export name-pointer table extent."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 	if (!ords_offset || count > ords_available / sizeof(std::uint16_t)) {
+		_directory_issue("invalid export ordinal table", _ied->AddressOfNameOrdinals);
 		PRINT_ERROR << "Invalid export ordinal table extent."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 
 	if (count > 65536) {
+		_directory_issue("export name table limit reached", _ied->AddressOfNames, {}, true);
 		PRINT_WARNING << "Export name table limit reached." << std::endl;
 		return true;
 	}
@@ -1653,7 +1688,7 @@ bool PE::_parse_tls()
 	}
 
 	bool diagnosed = false;
-	const auto diagnostics = [&diagnosed](detail::ParserDiagnostic diagnostic) {
+	const auto diagnostics = [this, &diagnosed](detail::ParserDiagnostic diagnostic) {
 		diagnosed = true;
 		switch (diagnostic) {
 		case detail::ParserDiagnostic::tls_callback_va_invalid:
@@ -1669,6 +1704,7 @@ bool PE::_parse_tls()
 			CAPPED_LOGGING_END
 			break;
 		case detail::ParserDiagnostic::tls_budget_exhausted:
+			_directory_issue("TLS callback work budget exhausted", {}, {}, true);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "TLS callback work budget exhausted."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1744,8 +1780,10 @@ bool PE::_parse_config()
 	// SecurityCookie. Keep the original Size and flag the recovery as partial.
 	const bool recover = legacy && !config.Size && available >= directory.Size;
 	if (recover) {
+		_directory_issue("zero internal size, recovered the PE32 prefix", directory.VirtualAddress, root_offset);
 		PRINT_WARNING << "Zero load configuration size. Using the 64-byte PE32 directory." << std::endl;
 	} else if (config.Size < sizeof(config.Size)) {
+		_directory_issue("invalid load configuration size", directory.VirtualAddress, root_offset);
 		PRINT_ERROR << "Invalid IMAGE_LOAD_CONFIG_DIRECTORY size."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true;

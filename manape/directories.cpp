@@ -182,9 +182,10 @@ bool decode_arm64_codes(arm64_unwind_info& info)
     return true;
 }
 
-std::shared_ptr<const arm64_unwind_info> arm64_xdata(const PE& pe, Region region, size_t& budget)
+std::shared_ptr<const arm64_unwind_info> arm64_xdata(const PE& pe, Region region, size_t& budget, bool& limited)
 {
-    if (region.size < 4 || budget < 4) return {};
+    if (budget < 4) limited = true;
+    if (region.size < 4 || limited) return {};
     auto header = pe.get_bytes_at_offset(region.offset, std::min<std::uint64_t>(region.size, 8));
     if (!header || header->size() < 4) return {};
     const auto word = read<std::uint32_t>(*header, 0);
@@ -203,6 +204,7 @@ std::shared_ptr<const arm64_unwind_info> arm64_xdata(const PE& pe, Region region
     const size_t scopes = single ? 0 : count;
     const size_t total = pos + scopes * 4 + words * 4 + (handler ? 4 : 0);
     const size_t cost = total + scopes * 8 + words * 4 * sizeof(arm64_unwind_code);
+    if (cost > budget) limited = true;
     if (!words || total > region.size || cost > budget) return {};
     budget -= cost;
     const auto data = pe.get_bytes_at_offset(region.offset, total);
@@ -307,6 +309,7 @@ void PE::_parse_extended_directories()
         if (!dir.VirtualAddress || !dir.Size) return {};
         auto region = locate(dir.VirtualAddress);
         if (dir.Size > region.size) {
+            _directory_issue("directory exceeds file-backed data", std::uint64_t(dir.VirtualAddress) + region.size);
             PRINT_WARNING << "Truncated data directory " << index << std::endl;
         }
         region.size = std::min<std::uint64_t>(region.size, dir.Size);
@@ -352,6 +355,11 @@ void PE::_parse_extended_directories()
 
     _active_directory = IMAGE_DIRECTORY_ENTRY_EXCEPTION;
     _diagnostic_code = "exceptions";
+    if (_h_pe->Machine == 0x8664 || _h_pe->Machine == 0xaa64) {
+        auto& info = _directory_info[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+        if (info.status != directory_status::absent)
+            info.declared_slots = opt.directories[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size / (_h_pe->Machine == 0x8664 ? 12 : 8);
+    }
     const auto functions = directory(IMAGE_DIRECTORY_ENTRY_EXCEPTION);
     if (_h_pe->Machine == 0x8664 && functions.size) {
         constexpr size_t max_functions = 262144;
@@ -359,6 +367,8 @@ void PE::_parse_extended_directories()
         std::map<std::uint32_t, std::shared_ptr<const unwind_info>> cache;
         auto decode = [&](std::uint32_t rva) -> std::shared_ptr<const unwind_info> {
             auto region = locate(rva);
+            if (region.size < 4) _directory_issue("unwind header has no file backing", rva);
+            else if (unwind_budget < 4) _directory_issue("unwind budget exhausted", rva, {}, true);
             if (region.size < 4 || unwind_budget < 4) return {};
             auto header = get_bytes_at_offset(region.offset, 4);
             if (!header || header->size() != 4) return {};
@@ -373,6 +383,7 @@ void PE::_parse_extended_directories()
             const size_t tail = 4 + ((count + 1) & ~size_t(1)) * 2;
             const bool chain = info->flags & 4;
             const size_t total = tail + (chain ? 12 : (info->flags & 3) ? 4 : 0);
+            if (total > unwind_budget) _directory_issue("unwind budget exhausted", rva, region.offset, true);
             if ((info->version != 1 && info->version != 2) || total > region.size ||
                 total > unwind_budget || (chain && (info->flags & 3))) return {};
             unwind_budget -= total;
@@ -391,6 +402,7 @@ void PE::_parse_extended_directories()
             return info;
         };
         if (functions.size % 12 || functions.size > max_functions * 12) {
+            _directory_issue("partial x64 runtime function table", {}, functions.offset, functions.size > max_functions * 12);
             PRINT_WARNING << "Partial x64 runtime function table" << std::endl;
         }
         auto bytes = get_bytes_at_offset(functions.offset, std::min<std::uint64_t>(functions.size, max_functions * 12));
@@ -402,6 +414,7 @@ void PE::_parse_extended_directories()
             if (!entry.begin && !entry.end && !entry.unwind_rva) continue;
             if (entry.begin >= entry.end || entry.end > opt.SizeOfImage) {
                 if (!warned_range) {
+                    _directory_issue("invalid x64 runtime function range", {}, entry.offset);
                     PRINT_WARNING << "Skipping invalid x64 runtime function ranges" << std::endl;
                     warned_range = true;
                 }
@@ -412,6 +425,7 @@ void PE::_parse_extended_directories()
                 if (fresh) {
                     it->second = decode(entry.unwind_rva);
                     if (!it->second) {
+                        _directory_issue("invalid x64 unwind data", entry.unwind_rva);
                         CAPPED_LOGGING_WARNING
                             PRINT_WARNING << "Invalid x64 unwind info at RVA " << entry.unwind_rva << std::endl;
                         CAPPED_LOGGING_END
@@ -428,6 +442,7 @@ void PE::_parse_extended_directories()
         size_t budget = 32 * 1024 * 1024;
         std::map<std::uint32_t, std::shared_ptr<const arm64_unwind_info>> cache;
         if (functions.size % 8 || functions.size > max_bytes) {
+            _directory_issue("partial ARM64 runtime function table", {}, functions.offset, functions.size > max_bytes);
             PRINT_WARNING << "Partial ARM64 runtime function table" << std::endl;
         }
         const auto bytes = get_bytes_at_offset(functions.offset, std::min<std::uint64_t>(functions.size, max_bytes));
@@ -455,13 +470,18 @@ void PE::_parse_extended_directories()
                 if (info->integer_registers <= 10) entry.arm64 = info;
             } else if (!flag && data && data < opt.SizeOfImage) {
                 auto [it, fresh] = cache.try_emplace(data);
-                if (fresh) it->second = arm64_xdata(*this, locate(data), budget);
+                if (fresh) {
+                    bool limited = false;
+                    it->second = arm64_xdata(*this, locate(data), budget, limited);
+                    if (limited) _directory_issue("ARM64 unwind budget exhausted", data, {}, true);
+                }
                 entry.arm64 = it->second;
                 entry.unwind_rva = data;
             }
             if (!entry.arm64 || !entry.arm64->length || (begin & 3) || begin >= opt.SizeOfImage ||
                 entry.arm64->length > opt.SizeOfImage - begin) {
                 if (!warned) {
+                    _directory_issue("invalid ARM64 runtime function or unwind data", {}, entry.offset);
                     PRINT_WARNING << "Skipping invalid ARM64 runtime function or unwind data at file offset "
                                   << entry.offset << std::endl;
                     warned = true;
@@ -479,14 +499,17 @@ void PE::_parse_extended_directories()
     const bool wide = opt.Magic == 0x20b;
     const size_t width = wide ? 8 : 4;
     Region table;
+    std::uint64_t table_rva = 0;
     // Newer images identify the table by a one-based section number and
     // section-relative offset. Older images can carry its VA instead.
     const auto index = _config->DynamicValueRelocTableSection;
     const auto offset = _config->DynamicValueRelocTableOffset;
     if (index && index <= _sections.size()) {
         const auto& section = _sections[index - 1];
-        if (offset < section->get_size_of_raw_data())
-            table = locate(std::uint64_t(section->get_virtual_address()) + offset);
+        if (offset < section->get_size_of_raw_data()) {
+            table_rva = std::uint64_t(section->get_virtual_address()) + offset;
+            table = locate(table_rva);
+        }
     }
     if (!table.size) {
         const auto va = _config->DynamicValueRelocTable;
@@ -496,9 +519,11 @@ void PE::_parse_extended_directories()
             }
             return;
         }
-        table = locate(va - opt.ImageBase);
+        table_rva = va - opt.ImageBase;
+        table = locate(table_rva);
     }
     if (table.size < 8) {
+        _directory_issue("truncated dynamic relocation header", table_rva);
         PRINT_WARNING << "Truncated dynamic relocation header" << std::endl;
         return;
     }
@@ -507,6 +532,7 @@ void PE::_parse_extended_directories()
     const auto version = read<std::uint32_t>(*header, 0);
     const auto length = read<std::uint32_t>(*header, 4);
     if ((version != 1 && version != 2) || length > table.size - 8 || length > 16 * 1024 * 1024) {
+        _directory_issue("invalid or oversized dynamic relocation table", {}, table.offset, length > 16 * 1024 * 1024);
         PRINT_WARNING << "Invalid or unsupported dynamic relocation table" << std::endl;
         return;
     }
@@ -520,6 +546,7 @@ void PE::_parse_extended_directories()
         auto prefix = version == 1 ? static_cast<std::uint32_t>(minimum) : read<std::uint32_t>(*bytes, pos);
         if (prefix < minimum || prefix > bytes->size() - pos || size > bytes->size() - pos - prefix) break;
         if (size > budget) {
+            _directory_issue("dynamic relocation payload limit reached", {}, table.offset + 8 + pos, true);
             PRINT_WARNING << "Dynamic relocation payload limit reached" << std::endl;
             break;
         }
@@ -534,6 +561,7 @@ void PE::_parse_extended_directories()
         pos += prefix + size;
     }
     if (pos != length) {
+        _directory_issue("incomplete dynamic relocation data", {}, table.offset + 8 + pos, _dynamic_relocations.size() == 65536);
         PRINT_WARNING << "Incomplete dynamic relocation data" << std::endl;
     }
 }

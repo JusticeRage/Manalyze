@@ -187,6 +187,12 @@ struct directory_info {
     directory_status status = directory_status::absent;
     std::optional<std::uint64_t> entry_offset, offset;
     size_t records = 0;
+    // Fixed-width tables may contain holes or padding, so slots and retained
+    // records are not interchangeable. Variable-length tables have no count.
+    std::optional<std::uint64_t> declared_slots;
+    std::string reason;
+    std::optional<std::uint64_t> problem_rva, problem_offset;
+    bool limit_reached = false;
 };
 
 struct parse_diagnostic {
@@ -630,7 +636,7 @@ private:
 	 */
 	bool _reach_directory(int directory,
 		std::uint64_t minimum_size = 0,
-		const char* structure_name = nullptr) const;
+		const char* structure_name = nullptr);
 
 	/**
 	 *	@brief	Reads an image_resource_directory at the current position in a file.
@@ -694,6 +700,9 @@ private:
     std::vector<parse_diagnostic> _diagnostics;
     std::optional<unsigned> _active_directory;
     const char* _diagnostic_code = "headers";
+    void _directory_issue(const char* reason,
+        std::optional<std::uint64_t> rva = {}, std::optional<std::uint64_t> offset = {},
+        bool limit = false);
     void _record_diagnostic(bool error, const std::string& message);
     std::vector<std::string> _warnings;
     std::vector<runtime_function> _exceptions;

@@ -75,27 +75,34 @@ bool PE::_parse_imports()
 		64ULL * 1024 * 1024,
 		256ULL * 1024 * 1024,
 	};
-	const auto diagnostics = [](detail::ParserDiagnostic diagnostic) {
+	const auto diagnostics = [this](detail::ParserDiagnostic diagnostic) {
+		const auto index = *_active_directory;
+		const auto rva = _ioh->directories[index].VirtualAddress;
 		switch (diagnostic) {
 		case detail::ParserDiagnostic::import_extent_too_small:
+			_directory_issue("no complete import descriptor", rva);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Import directory extent contains no complete IMAGE_IMPORT_DESCRIPTOR."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
 			CAPPED_LOGGING_END
 			break;
 		case detail::ParserDiagnostic::import_descriptor_unterminated:
+			_directory_issue("unterminated import descriptor table", rva);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Import descriptor table is not null-terminated within its mapped extent."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
 			CAPPED_LOGGING_END
 			break;
 		case detail::ParserDiagnostic::import_budget_exhausted:
+			_directory_issue("import work budget exhausted", rva, {}, true);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Import parsing work budget exhausted."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
 			CAPPED_LOGGING_END
 			break;
 		case detail::ParserDiagnostic::import_malformed:
+			_directory_issue(_directory_info[index].offset ? "invalid import descriptor, name or thunk" :
+				"import directory has no file backing", rva);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Could not read the IMAGE_IMPORT_DESCRIPTOR."
 				<< DEBUG_INFO_INSIDEPE << std::endl;

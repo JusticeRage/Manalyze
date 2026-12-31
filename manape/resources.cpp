@@ -138,6 +138,8 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 	dir.FileOffset = target;
 	if (!fits_file_range(target, IMAGE_RESOURCE_DIRECTORY_SIZE, limit) ||
 		!seek_absolute(_file_handle.get(), target)) {
+		_directory_issue("resource subdirectory exceeds file-backed directory bounds",
+			_ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress + relative_offset);
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY bounds."
 			<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -158,6 +160,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 	const size_t entry_count = static_cast<size_t>(dir.NumberOfIdEntries) +
 		static_cast<size_t>(dir.NumberOfNamedEntries);
 	if (entry_count > (limit - target - IMAGE_RESOURCE_DIRECTORY_SIZE) / 8) {
+		_directory_issue("resource entry count exceeds directory extent", {}, target + 12);
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "Resource directory entries exceed the declared extent." << std::endl;
 		CAPPED_LOGGING_END
@@ -165,6 +168,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 	}
 	if (entry_count > MAX_RESOURCE_DIRECTORY_ENTRIES || entry_count > remaining_entries)
 	{
+		_directory_issue("resource entry limit reached", {}, target + 12, true);
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "The PE's resource section exceeds the parsing limits. Enumeration is incomplete."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -237,6 +241,8 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 				2u * name_length > name_bytes ||
 				!utils::read_string_at_offset(_file_handle.get(),
 					static_cast<unsigned int>(name_offset), entry->NameStr, true))) {
+				if (2u * name_length > name_bytes)
+					_directory_issue("resource name budget exhausted", {}, name_offset, true);
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DIRECTORY_ENTRY's name."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -290,6 +296,7 @@ bool PE::_parse_resources()
 	for (std::vector<pimage_resource_directory_entry>::iterator it = _resource_tree->Entries.begin() ; it != _resource_tree->Entries.end() ; ++it)
 	{
 		if (!((*it)->OffsetToData & 0x80000000u)) {
+			_directory_issue("resource leaf at type level", {}, (*it)->FileOffset + 4);
 			_resources_partial = true;
 			continue;
 		}
@@ -307,6 +314,7 @@ bool PE::_parse_resources()
 		for (std::vector<pimage_resource_directory_entry>::iterator it2 = type.Entries.begin() ; it2 != type.Entries.end() ; ++it2)
 		{
 			if (!((*it2)->OffsetToData & 0x80000000u)) {
+				_directory_issue("resource leaf at name level", {}, (*it2)->FileOffset + 4);
 				_resources_partial = true;
 				continue;
 			}
@@ -325,6 +333,7 @@ bool PE::_parse_resources()
 			{
 				image_resource_data_entry entry{};
 				if ((*it3)->OffsetToData & 0x80000000u) {
+					_directory_issue("unexpected subdirectory at language level", {}, (*it3)->FileOffset + 4);
 					_resources_partial = true;
 					continue;
 				}
@@ -416,6 +425,7 @@ bool PE::_parse_resources()
 					payload_offset = entry.OffsetToData;
 				}
 				else if (entry.Size > payload.size) {
+					_directory_issue("resource payload exceeds file-backed data", entry.OffsetToData, data_entry_offset);
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Resource payload exceeds file-backed section data." << std::endl;
 					CAPPED_LOGGING_END

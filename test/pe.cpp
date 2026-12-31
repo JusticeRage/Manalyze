@@ -1510,6 +1510,12 @@ BOOST_AUTO_TEST_CASE(arm64_runtime_functions)
     BOOST_CHECK(entries[1].arm64 == entries[2].arm64);
     BOOST_REQUIRE_EQUAL(entries[1].arm64->codes.size(), 2u);
     BOOST_CHECK(entries[1].arm64->codes[0].allocation == 2800u);
+    const auto& status = parsed->get_directory_info()[3];
+    BOOST_REQUIRE(status.declared_slots && status.problem_offset);
+    BOOST_CHECK_EQUAL(*status.declared_slots, 4u);
+    BOOST_CHECK_EQUAL(status.records, 3u);
+    BOOST_CHECK_EQUAL(*status.problem_offset, pos + 8);
+    BOOST_CHECK(!status.reason.empty() && !status.limit_reached);
     BOOST_CHECK(parsed->get_directory_info()[3].status == mana::directory_status::partial);
 }
 
