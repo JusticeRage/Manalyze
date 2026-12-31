@@ -18,6 +18,7 @@
 #pragma once
 
 #include <iostream>
+#include <vector>
 #include <string>
 #ifdef _WIN32
 #else
@@ -41,6 +42,19 @@
 
 namespace utils
 {
+
+// Capture parser diagnostics on this thread without redirecting process-wide stderr.
+class DECLSPEC_MANACOMMONS DiagnosticScope {
+public:
+    explicit DiagnosticScope(std::vector<std::string>& messages);
+    ~DiagnosticScope();
+    DiagnosticScope(const DiagnosticScope&) = delete;
+    DiagnosticScope& operator=(const DiagnosticScope&) = delete;
+private:
+    struct State;
+    State* state;
+};
+DECLSPEC_MANACOMMONS bool capture_diagnostics();
 
 enum Color { RED, GREEN, YELLOW, RESET };
 enum class LogLevel { OFF = 0, ERROR = 1, WARNING = 2, INFO = 3, DEBUG = 4 };
@@ -123,8 +137,8 @@ DECLSPEC_MANACOMMONS std::ostream& warning_stream();
 DECLSPEC_MANACOMMONS bool is_log_cap_reached();
 
 // Macros to add around repeated diagnostics to avoid flooding stderr.
-#define CAPPED_LOGGING_ERROR if (utils::should_log(utils::LogLevel::ERROR) && !utils::is_log_cap_reached()) {
-#define CAPPED_LOGGING_WARNING if (utils::should_log(utils::LogLevel::WARNING) && !utils::is_log_cap_reached()) {
+#define CAPPED_LOGGING_ERROR if (utils::capture_diagnostics() || (utils::should_log(utils::LogLevel::ERROR) && !utils::is_log_cap_reached())) {
+#define CAPPED_LOGGING_WARNING if (utils::capture_diagnostics() || (utils::should_log(utils::LogLevel::WARNING) && !utils::is_log_cap_reached())) {
 #define CAPPED_LOGGING_END }
 
 // TODO: Add these macros to all errors and warnings.

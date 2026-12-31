@@ -217,8 +217,65 @@ const char* log_level_to_string(LogLevel level)
 	}
 }
 
+namespace {
+class DiagnosticBuffer : public std::streambuf {
+public:
+    explicit DiagnosticBuffer(std::vector<std::string>& output) : messages(output), stream(this) {}
+    std::vector<std::string>& messages;
+    std::ostream stream;
+    LogLevel level = LogLevel::WARNING;
+
+    int overflow(int c) override
+    {
+        if (c == '\n') {
+            sync();
+        } else if (c != traits_type::eof() && line.size() < 2048) {
+            line.push_back(static_cast<char>(c));
+        }
+        return traits_type::not_eof(c);
+    }
+
+    int sync() override
+    {
+        if (!line.empty() && messages.size() < LOG_CAP) {
+            messages.push_back(line);
+            if (should_log(level)) {
+                const bool error = level == LogLevel::ERROR;
+                print_colored_text(error ? "!" : "*", error ? RED : YELLOW, std::cerr,
+                    "[", error ? "] Error: " : "] Warning: ") << line << std::endl;
+            }
+        }
+        line.clear();
+        return 0;
+    }
+private:
+    std::string line;
+};
+thread_local DiagnosticBuffer* current = nullptr;
+}
+
+struct DiagnosticScope::State {
+    DiagnosticBuffer buffer;
+    DiagnosticBuffer* previous;
+    explicit State(std::vector<std::string>& messages) : buffer(messages), previous(current) {}
+};
+
+DiagnosticScope::DiagnosticScope(std::vector<std::string>& messages) : state(new State(messages))
+{
+    current = &state->buffer;
+}
+
+DiagnosticScope::~DiagnosticScope()
+{
+    current = state->previous;
+    delete state;
+}
+
+bool capture_diagnostics() { return current && current->messages.size() < LOG_CAP; }
+
 std::ostream& error_stream()
 {
+	if (current) { current->level = LogLevel::ERROR; return current->stream; }
 	if (!should_log(LogLevel::ERROR)) {
 		return null_stream();
 	}
@@ -227,6 +284,7 @@ std::ostream& error_stream()
 
 std::ostream& warning_stream()
 {
+	if (current) { current->level = LogLevel::WARNING; return current->stream; }
 	if (!should_log(LogLevel::WARNING)) {
 		return null_stream();
 	}

@@ -73,6 +73,7 @@ typedef std::shared_ptr<std::vector<pSection> > shared_sections;
 typedef std::shared_ptr<std::vector<pResource> > shared_resources;
 typedef std::shared_ptr<const std::vector<std::uint8_t> > shared_bytes;
 typedef std::shared_ptr<const std::vector<pexported_function> > shared_exports;
+
 typedef std::shared_ptr<const std::vector<pdebug_directory_entry> > shared_debug_info;
 typedef std::shared_ptr<const std::vector<pimage_base_relocation> > shared_relocations;
 typedef std::shared_ptr<const image_tls_directory> shared_tls;
@@ -96,6 +97,10 @@ public:
 															const std::string& name_hint = "<memory>");
 
 	DECLSPEC std::uint64_t get_filesize() const;
+
+    const std::vector<std::string>& get_warnings() const { return _warnings; }
+    // A name supplied to create_from_bytes is for display only.
+    bool is_file_backed() const { return _file_backed; }
 
     DECLSPEC pString get_path() const {
 		return std::make_shared<std::string>(_path);
@@ -509,6 +514,7 @@ private:
 	std::string							_path;
 	std::string							_resource_path;
     bool								_initialized;
+    bool _file_backed = false;
 	std::uint64_t						_file_size;
 	std::shared_ptr<std::vector<std::uint8_t> > _backing_store;
 	pFile								_file_handle;
@@ -536,7 +542,8 @@ private:
 	std::optional<image_load_config_directory>	_config;
 	std::optional<delay_load_directory_table>		_delay_load_directory_table;
 	std::vector<pwin_certificate>					_certificates;
-	std::optional<rich_header>					_rich_header;
+	std::optional<rich_header>                   _rich_header;
+    std::vector<std::string> _warnings;
 };
 
 

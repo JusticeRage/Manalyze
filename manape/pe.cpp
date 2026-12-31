@@ -91,8 +91,12 @@ PE::PE(const std::string& path)
 	: _path(path),
 	  _resource_path(path),
 	  _initialized(false),
+	  _file_backed(true),
 	  _io_mutex(std::make_shared<std::mutex>())
 {
+#ifdef WITH_MANACOMMONS
+    utils::DiagnosticScope diagnostics(_warnings);
+#endif
 	FILE* f = fopen(_path.c_str(), "rb");
 	if (f == nullptr)
 	{
@@ -125,6 +129,9 @@ PE::PE(const std::string& display_path, pFile file_handle)
 	  _file_handle(file_handle),
 	  _io_mutex(std::make_shared<std::mutex>())
 {
+#ifdef WITH_MANACOMMONS
+    utils::DiagnosticScope diagnostics(_warnings);
+#endif
 	if (_file_handle == nullptr)
 	{
 		PRINT_ERROR << "Could not open " << _path << "." << std::endl;
@@ -155,6 +162,9 @@ PE::PE(const std::string& display_path, pFile file_handle,
 	  _file_handle(file_handle),
 	  _io_mutex(std::make_shared<std::mutex>())
 {
+#ifdef WITH_MANACOMMONS
+    utils::DiagnosticScope diagnostics(_warnings);
+#endif
 	if (_file_handle == nullptr)
 	{
 		PRINT_ERROR << "Could not open " << _path << "." << std::endl;
@@ -430,7 +440,10 @@ shared_bytes PE::get_raw_bytes(size_t size) const
 	if (size > _file_size) {
 		size = static_cast<size_t>(_file_size);
 	}
-	return _locked_read_vec(0, size);
+	if (_backing_store && _backing_store->size() == size) {
+        return _backing_store;
+    }
+    return _locked_read_vec(0, size);
 }
 
 // ----------------------------------------------------------------------------
