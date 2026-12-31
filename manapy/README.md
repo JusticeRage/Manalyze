@@ -1,0 +1,92 @@
+# manapy
+
+Python bindings for Manalyze, imported as `manalyze`. The native API exposes
+ManaPE. The read-only `manalyze.pefile` interface supports common analysis
+scripts. Both use the same in-process C++ analysis engine as the Manalyze CLI.
+
+## Build from a Manalyze checkout
+
+Use Python 3.8+, CMake 3.18+, a C++17 compiler and the Manalyze build prerequisites.
+Configuring CMake fetches YARA and the hash library needed by the extension.
+From the repository root, with your virtual environment active, run
+
+```sh
+cmake -S . -B .
+python -m pip install ./manapy
+```
+
+The wheel includes the native engine, shared libraries, bundled YARA rules and
+the optional plugins available at build time. No CLI installation is required.
+ClamAV signatures must be generated separately. To use a custom rules directory,
+set `MANALYZE_DATA_DIR` to the parent of `yara_rules` before the first call.
+Use `config_dir=` to select a directory containing `manalyze.conf` per call.
+Only load trusted native plugins. They execute inside the Python process.
+
+## Analyze a file
+
+```python
+import manalyze
+
+pe = manalyze.PE("sample.exe")
+if pe.is_valid:
+    print(pe.architecture, pe.filesize, pe.warnings)
+    print(manalyze.available_plugins())
+    print(pe.report(dump=["summary", "rich"], hashes=True))
+```
+
+## Use the read-only compatibility API
+
+```python
+from manalyze import pefile
+
+with pefile.PE("sample.exe") as pe:
+    print(hex(pe.OPTIONAL_HEADER.ImageBase), pe.get_imphash())
+    for result in pe.analyze(plugins=["compilers", "packer", "imports"]):
+        print(result.plugin, result.verdict.name, result.summary)
+    print(pe.native.rich_header)
+    print(pe.dump_dict()["FILE_HEADER"])
+    pe.show_warnings()
+```
+
+Pass per-call plugin settings as a nested dictionary, for example
+`pe.analyze("packer", config={"packer": {"min_imports": 10}})`. Each option
+overrides the corresponding setting in `manalyze.conf` for that call.
+
+See [the API guide](../docs/python-bindings.rst) for supported operations and
+differences from pefile. No binary writing is provided.
+
+## Test
+
+```sh
+python -m pip install pytest pefile==2024.8.26
+python -m pytest -q manapy/tests
+```
+
+The reference package is used only for differential testing. Those tests skip
+when it is absent. Plugin tests run with subprocess creation disabled.
+
+### Optional local corpus comparison
+
+On Linux, use the test dependencies above and point the comparison tool at
+a directory of files from the repository root.
+
+```sh
+python manapy/tools/compare_pefile.py /path/to/files --jobs 2
+```
+
+The tool also accepts a JSON array of records with a lowercase `sha256`
+field. In this mode it expects a sibling `archives/` directory containing
+one `<sha256>.7z` per record, encrypted with the conventional sample
+password `infected`. It streams each archive through local 7-Zip, verifies
+the digest and parses the bytes in memory. It does not execute samples,
+invoke plugins or send data to a service. Run it in an isolated offline
+environment for untrusted input.
+
+The report contains aggregate counts. `matched_all_applicable` counts
+images that matched on every check performed for that image. Optional
+directory checks run if either parser exposes the directory. A pair such
+as `AttributeError/ok` gives the manapy outcome first and pefile second.
+Exceptions on both sides count as unresolved. Non-MZ inputs are skipped.
+Each file runs in a separate worker with a default 240-second deadline and
+1,400 MiB address space limit. For large inputs, use fewer workers and a
+higher limit, for example `--jobs 1 --memory-mib 4096`.

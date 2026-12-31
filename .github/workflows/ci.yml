@@ -33,3 +33,13 @@ jobs:
       - name: Run tests (Linux)
         if: runner.os == 'Linux'
         run: ./bin/manalyze-tests
+
+      - name: Set up Python for manapy
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build and test Python bindings against pefile
+        run: |
+          python -m pip install ./manapy pytest pefile==2024.8.26
+          python -m pytest -q manapy/tests
