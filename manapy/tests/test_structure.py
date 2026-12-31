@@ -108,3 +108,21 @@ def test_security_table_past_eof(image):
     put(data, security, "VirtualAddress", len(data))
     put(data, security, "Size", 0xFFFFFFFF)
     assert "beyond EOF" in finding(data)["Certificates"][0]
+
+
+def test_header_padding_is_distinct_from_the_section_table(image):
+    data, pe = image
+    section = pe.sections[-3]
+    table_end = pe.sections[-1].get_file_offset() + pe.sections[-1].sizeof()
+    put(data, pe.OPTIONAL_HEADER, "SizeOfHeaders", 0x1000)
+    put(data, section, "PointerToRawData", table_end)
+    messages = finding(data)["Sections"]
+    assert any("header padding at file offset 0x400" in msg for msg in messages)
+    assert any(f"header padding at file offset {table_end:#x}" in msg for msg in messages)
+    assert not any("header structures" in msg for msg in messages)
+
+    put(data, pe.OPTIONAL_HEADER, "SizeOfHeaders", 0x200)
+    put(data, section, "PointerToRawData", table_end - 1)
+    report = finding(data)
+    assert any("section table" in msg for msg in report["Headers"])
+    assert any(f"header structures at file offset {table_end-1:#x}" in msg for msg in report["Sections"])

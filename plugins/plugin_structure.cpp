@@ -100,23 +100,44 @@ void check_headers(const mana::image_optional_header& opt, Address file_size, Fi
         findings.add("Headers", "Headers extend beyond the file or image to " + hex_address(opt.SizeOfHeaders));
 }
 
-void check_sections(const mana::PE& pe, const mana::image_optional_header& opt,
+// SizeOfHeaders includes padding after the last section descriptor.
+// A short or oversized declaration must not move that boundary.
+Address header_end(const mana::PE& pe)
+{
+    const auto dos = pe.get_dos_header();
+    const auto coff = pe.get_pe_header();
+    if (!dos || !coff) return 0;
+    return Address(dos->e_lfanew) + sizeof(mana::pe_header) + coff->SizeOfOptionalHeader +
+           Address(coff->NumberofSections) * sizeof(mana::image_section_header);
+}
+
+std::string header_overlap(Address start, Address table_end)
+{
+    return start < table_end ? " overlaps header structures at " : " reuses declared header padding at ";
+}
+
+void check_sections(const mana::PE& pe, const mana::image_optional_header& opt, Address table_end,
                     std::vector<Range>& raw, std::vector<Range>& mapped, Findings& findings)
 {
     const auto sections = pe.get_sections();
+    if (!sections) return;
+    const auto header_limit = std::max<Address>(table_end, opt.SizeOfHeaders);
+    if (opt.SizeOfHeaders < table_end)
+        findings.add("Headers", "SizeOfHeaders ends before the section table ends at file offset " +
+                     hex_address(table_end));
     const Address ep = opt.AddressOfEntryPoint, file_size = pe.get_filesize();
     const auto entry = "RVA " + hex_address(ep);
     std::optional<Address> entry_offset;
     bool found = false;
-    for (size_t i = 0; sections && i < sections->size(); ++i) {
+    for (size_t i = 0; i < sections->size(); ++i) {
         const auto& s = sections->at(i);
         const Address ptr = s->get_pointer_to_raw_data(), size = s->get_size_of_raw_data();
         const Address va = s->get_virtual_address(), extent = std::max<Address>(s->get_virtual_size(), size);
         const auto label = section(i);
         if (size) {
             raw.push_back({ptr, ptr + size, i});
-            if (ptr < opt.SizeOfHeaders)
-                findings.add("Sections", label + " overlaps headers at file offset " + hex_address(ptr));
+            if (ptr < header_limit)
+                findings.add("Sections", label + header_overlap(ptr, table_end) + "file offset " + hex_address(ptr));
             if (ptr + size > file_size)
                 findings.add("Sections", label + " extends beyond EOF to file offset " + hex_address(ptr + size));
             if (opt.FileAlignment && (ptr % opt.FileAlignment || size % opt.FileAlignment))
@@ -125,8 +146,8 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt,
         }
         if (!extent) continue;
         mapped.push_back({va, va + extent, i});
-        if (va < opt.SizeOfHeaders)
-            findings.add("Sections", label + " overlaps headers at RVA " + hex_address(va));
+        if (va < header_limit)
+            findings.add("Sections", label + header_overlap(va, table_end) + "RVA " + hex_address(va));
         if (va + extent > opt.SizeOfImage)
             findings.add("Sections", label + " extends beyond SizeOfImage to RVA " + hex_address(va + extent));
         if (opt.SectionAlignment && va % opt.SectionAlignment)
@@ -160,7 +181,7 @@ void check_sections(const mana::PE& pe, const mana::image_optional_header& opt,
     check_overlaps(mapped, "RVA ", findings);
 }
 
-void check_certificates(const mana::PE& pe, const mana::image_optional_header& opt,
+void check_certificates(const mana::PE& pe, const mana::image_optional_header& opt, Address table_end,
                         const std::vector<Range>& raw, Findings& findings)
 {
     // The security directory uses a file offset. Its bytes need not be mapped.
@@ -170,7 +191,9 @@ void check_certificates(const mana::PE& pe, const mana::image_optional_header& o
         const Range cert{start, start + security.Size, 0};
         const auto where = "Certificate table at file offset " + hex_address(start);
         if (start % 8) findings.add("Certificates", where + " is not 8-byte aligned");
-        if (start < opt.SizeOfHeaders) findings.add("Certificates", where + " overlaps headers");
+        if (start < table_end || start < opt.SizeOfHeaders)
+            findings.add("Certificates", "Certificate table" + header_overlap(start, table_end) +
+                         "file offset " + hex_address(start));
         if (cert.end > pe.get_filesize()) findings.add("Certificates", where + " extends beyond EOF");
         for (const auto& range : raw)
             if (cert.overlaps(range)) findings.add("Certificates", where + " overlaps " + section(range.index));
@@ -231,8 +254,9 @@ class StructurePlugin : public IPlugin {
             Findings findings;
             check_headers(*opt, pe.get_filesize(), findings);
             std::vector<Range> raw, mapped;
-            check_sections(pe, *opt, raw, mapped, findings);
-            check_certificates(pe, *opt, raw, findings);
+            const auto table_end = header_end(pe);
+            check_sections(pe, *opt, table_end, raw, mapped, findings);
+            check_certificates(pe, *opt, table_end, raw, findings);
             check_directories(pe, *opt, mapped, findings);
             findings.report(result);
         }
