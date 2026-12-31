@@ -208,6 +208,12 @@ py::list exceptions(const mana::PE& pe)
                 data["frame_register"] = info.frame_register;
                 data["frame_offset"] = info.frame_offset;
                 data["slots"] = info.slots;
+                py::list codes;
+                for (const auto& code : info.codes) {
+                    codes.append(py::make_tuple(code.slot, code.opcode, code.operand,
+                        code.code_offset, code.extra_slots, code.value, code.first_epilog));
+                }
+                data["codes"] = codes;
                 data["handler"] = info.handler;
                 data["chained_begin"] = info.chained_begin;
                 data["chained_end"] = info.chained_end;

@@ -1075,31 +1075,20 @@ class PE:
         codes = []
         vars(info).update(UNW_FLAG_EHANDLER=bool(flags & 1), UNW_FLAG_UHANDLER=bool(flags & 2),
                           UNW_FLAG_CHAININFO=bool(flags & 4), UnwindCodes=codes)
-        i = 0
-        while i < len(slots):
-            word = slots[i]
-            op, operand = (word >> 8) & 15, word >> 12
-            extra = {1: 1 if operand == 0 else 2, 4: 1, 5: 2, 8: 1, 9: 2}.get(op, 0)
-            first_epilog = op == 6 and not hasattr(info, "SizeOfEpilog")
-            if first_epilog and not operand & 1:
-                extra = 1
-            if i + extra >= len(slots) or op >= len(_UNWIND_OPS) or op == 7 or (op == 1 and operand > 1):
-                self._warn(f"Invalid unwind code at {raw['offset'] + 4 + 2*i:#x}")
-                break
+        for i, op, operand, code_offset, extra, value, first_epilog in raw["codes"]:
             key = {0: "Reg", 2: "AllocSizeInQwordsMinus8", 4: "Reg", 5: "Reg",
                    8: "Reg", 9: "Reg", 10: "PushErrorCode"}.get(op, "OpInfo")
-            attrs = {"CodeOffset": (0, word & 255), "UnwindOp": (1, op), key: (1, operand)}
+            attrs = {"CodeOffset": (0, code_offset), "UnwindOp": (1, op), key: (1, operand)}
             if op == 6:
-                attrs = {"UnwindOp": (1, op), "OffsetLow": (0, word & 255)}
+                attrs = {"UnwindOp": (1, op), "OffsetLow": (0, code_offset)}
                 if first_epilog:
-                    vars(info)["SizeOfEpilog"] = word & 255
-                    attrs.update(Size=(0, word & 255), Flags=(1, operand))
+                    vars(info)["SizeOfEpilog"] = code_offset
+                    attrs.update(Size=(0, code_offset), Flags=(1, operand))
                     if extra:
-                        attrs.update(OffsetLow=(2, slots[i+1] & 255), OffsetHigh=(3, slots[i+1] >> 12))
+                        attrs.update(OffsetLow=(2, value & 255), OffsetHigh=(3, value >> 12))
                 else:
                     attrs["OffsetHigh"] = (1, operand)
             elif extra:
-                value = slots[i+1] | (slots[i+2] << 16 if extra == 2 else 0)
                 attr = {1: "AllocSize" if operand else "AllocSizeInQwords", 4: "OffsetInQwords",
                         8: "OffsetIn2Qwords"}.get(op, "Offset")
                 attrs[attr] = (2, value)
@@ -1107,7 +1096,6 @@ class PE:
                                      2*(extra + 1), attrs)
             view = _Allocation if op in (1, 2) else _OffsetCode if op in (4, 5, 6, 8, 9) else _UnwindCode
             codes.append(view(struct=code))
-            i += extra + 1
         return info
 
     def _debug(self):

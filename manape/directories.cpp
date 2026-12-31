@@ -31,6 +31,34 @@ T read(const Bytes& data, size_t pos)
     return result;
 }
 
+void decode_codes(unwind_info& info)
+{
+    bool seen_epilog = false;
+    const auto& slots = info.slots;
+    for (size_t i = 0; i < slots.size();) {
+        const auto word = slots[i];
+        const auto op = static_cast<std::uint8_t>((word >> 8) & 15);
+        const auto operand = static_cast<std::uint8_t>(word >> 12);
+        const bool first = op == 6 && !seen_epilog;
+        if (first) seen_epilog = true;
+        std::uint8_t extra = 0;
+        if (op == 1) extra = operand ? 2 : 1;
+        if (op == 4 || op == 8 || (first && !(operand & 1))) extra = 1;
+        if (op == 5 || op == 9) extra = 2;
+        if (op > 10 || op == 7 || (op == 1 && operand > 1) || i + extra >= slots.size()) {
+            CAPPED_LOGGING_WARNING
+                PRINT_WARNING << "Invalid unwind code at offset " << info.offset + 4 + 2*i << std::endl;
+            CAPPED_LOGGING_END
+            break;
+        }
+        std::uint32_t value = extra ? slots[i+1] : 0;
+        if (extra == 2) value |= std::uint32_t(slots[i+2]) << 16;
+        info.codes.push_back({static_cast<std::uint8_t>(i), op, operand,
+            static_cast<std::uint8_t>(word), extra, value, first});
+        i += 1 + extra;
+    }
+}
+
 struct Region {
     std::uint64_t offset = 0, size = 0;
 };
@@ -134,6 +162,7 @@ void PE::_parse_extended_directories()
             if (!bytes || bytes->size() != total) return {};
             for (size_t i = 0; i < count; ++i)
                 info->slots.push_back(read<std::uint16_t>(*bytes, 4 + 2*i));
+            decode_codes(*info);
             if (chain) {
                 info->chained_begin = read<std::uint32_t>(*bytes, tail);
                 info->chained_end = read<std::uint32_t>(*bytes, tail+4);

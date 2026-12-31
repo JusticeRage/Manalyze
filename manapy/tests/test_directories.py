@@ -25,6 +25,7 @@ def test_runtime_functions():
     pe = pefile.PE(X64, fast_load=True)
     records = pe.native.exceptions
     assert len(records) == 40
+    assert [code[1] for code in records[0]["unwind_info"]["codes"]] == [2, 0, 0, 0]
     functions = pe.parse_exceptions_directory(*directory(pe, 3))
     assert not hasattr(pe, "DIRECTORY_ENTRY_EXCEPTION")
     assert functions[0].struct.BeginAddress == records[0]["begin_address"]

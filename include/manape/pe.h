@@ -81,7 +81,14 @@ struct bound_module {
     std::vector<bound_module> forwarders;
 };
 
+struct unwind_code {
+    std::uint8_t slot, opcode, operand, code_offset, extra_slots;
+    std::uint32_t value;
+    bool first_epilog;
+};
+
 struct unwind_info {
+    std::vector<unwind_code> codes;
     std::uint64_t offset;
     std::uint8_t version, flags, prolog, frame_register, frame_offset;
     std::vector<std::uint16_t> slots;
