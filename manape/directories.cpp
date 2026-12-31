@@ -1,0 +1,230 @@
+/*
+    This file is part of Manalyze.
+
+    Manalyze is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Manalyze is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Manalyze.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "manape/pe.h"
+#include <map>
+#include <cstring>
+
+namespace mana {
+namespace {
+using Bytes = std::vector<std::uint8_t>;
+
+template<typename T>
+T read(const Bytes& data, size_t pos)
+{
+    T result;
+    std::memcpy(&result, data.data() + pos, sizeof(T));
+    return result;
+}
+
+struct Region {
+    std::uint64_t offset = 0, size = 0;
+};
+}
+
+void PE::_parse_extended_directories()
+{
+    if (!_ioh || !_h_pe) return;
+    const auto& opt = *_ioh;
+    if (!_config && !opt.directories[IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT].VirtualAddress &&
+        !opt.directories[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress) return;
+    // Keep repeated unwind lookups logarithmic, even on images with many sections.
+    std::map<std::uint32_t, Region> regions;
+    regions.emplace(0, Region{0, std::min<std::uint64_t>(opt.SizeOfHeaders, _file_size)});
+    for (const auto& section : _sections) {
+        const auto start = section->get_pointer_to_raw_data();
+        if (start < _file_size) {
+            regions[section->get_virtual_address()] = {start,
+                std::min<std::uint64_t>(section->get_size_of_raw_data(), _file_size - start)};
+        }
+    }
+    auto locate = [&](std::uint64_t rva) -> Region {
+        if (rva > UINT32_MAX) return {};
+        const auto& [base, region] = *std::prev(regions.upper_bound(static_cast<std::uint32_t>(rva)));
+        const auto delta = rva - base;
+        if (delta >= region.size) return {};
+        return {region.offset + delta, region.size - delta};
+    };
+    auto directory = [&](unsigned index) -> Region {
+        if (index >= opt.NumberOfRvaAndSizes) return {};
+        const auto& dir = opt.directories[index];
+        if (!dir.VirtualAddress || !dir.Size) return {};
+        auto region = locate(dir.VirtualAddress);
+        if (dir.Size > region.size) {
+            PRINT_WARNING << "Truncated data directory " << index << std::endl;
+        }
+        region.size = std::min<std::uint64_t>(region.size, dir.Size);
+        return region;
+    };
+
+    const auto bound = directory(IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT);
+    if (bound.size) {
+        // Name offsets are 16-bit. Limit both the number of records and name length.
+        auto bytes = get_bytes_at_offset(bound.offset, std::min<std::uint64_t>(bound.size, 65536 + 256));
+        size_t pos = 0;
+        auto module = [&](bound_module& out) {
+            if (!bytes || pos + 8 > bytes->size()) return false;
+            out.offset = bound.offset + pos;
+            out.timestamp = read<std::uint32_t>(*bytes, pos);
+            out.name_offset = read<std::uint16_t>(*bytes, pos + 4);
+            out.count = read<std::uint16_t>(*bytes, pos + 6);
+            pos += 8;
+            if (!out.name_offset || out.name_offset >= bytes->size()) return false;
+            auto begin = bytes->begin() + out.name_offset;
+            auto end = begin + std::min<std::ptrdiff_t>(bytes->end() - begin, 257);
+            auto nul = std::find(begin, end, 0);
+            if (nul == end || nul == begin) return false;
+            out.name.assign(begin, nul);
+            return true;
+        };
+        while (bytes && pos + 8 <= bytes->size() && read<std::uint64_t>(*bytes, pos)) {
+            bound_module item;
+            if (!module(item) || item.count > (bytes->size() - pos) / 8) {
+                PRINT_WARNING << "Invalid bound import descriptor" << std::endl;
+                break;
+            }
+            item.forwarders.resize(item.count);
+            if (!std::all_of(item.forwarders.begin(), item.forwarders.end(), module)) {
+                PRINT_WARNING << "Invalid bound import forwarder" << std::endl;
+                break;
+            }
+            _bound_imports.push_back(std::move(item));
+        }
+    }
+
+    const auto functions = directory(IMAGE_DIRECTORY_ENTRY_EXCEPTION);
+    if (_h_pe->Machine == 0x8664 && functions.size) {
+        constexpr size_t max_functions = 262144;
+        size_t unwind_budget = 16 * 1024 * 1024;
+        std::map<std::uint32_t, std::shared_ptr<const unwind_info>> cache;
+        auto decode = [&](std::uint32_t rva) -> std::shared_ptr<const unwind_info> {
+            auto region = locate(rva);
+            if (region.size < 4 || unwind_budget < 4) return {};
+            auto header = get_bytes_at_offset(region.offset, 4);
+            if (!header || header->size() != 4) return {};
+            auto info = std::make_shared<unwind_info>();
+            info->offset = region.offset;
+            info->version = header->at(0) & 7;
+            info->flags = header->at(0) >> 3;
+            info->prolog = header->at(1);
+            const size_t count = header->at(2);
+            info->frame_register = header->at(3) & 15;
+            info->frame_offset = header->at(3) >> 4;
+            const size_t tail = 4 + ((count + 1) & ~size_t(1)) * 2;
+            const bool chain = info->flags & 4;
+            const size_t total = tail + (chain ? 12 : (info->flags & 3) ? 4 : 0);
+            if ((info->version != 1 && info->version != 2) || total > region.size ||
+                total > unwind_budget || (chain && (info->flags & 3))) return {};
+            unwind_budget -= total;
+            auto bytes = get_bytes_at_offset(region.offset, total);
+            if (!bytes || bytes->size() != total) return {};
+            for (size_t i = 0; i < count; ++i)
+                info->slots.push_back(read<std::uint16_t>(*bytes, 4 + 2*i));
+            if (chain) {
+                info->chained_begin = read<std::uint32_t>(*bytes, tail);
+                info->chained_end = read<std::uint32_t>(*bytes, tail+4);
+                info->chained_unwind = read<std::uint32_t>(*bytes, tail+8);
+            } else if (info->flags & 3) {
+                info->handler = read<std::uint32_t>(*bytes, tail);
+            }
+            return info;
+        };
+        if (functions.size % 12 || functions.size > max_functions * 12) {
+            PRINT_WARNING << "Partial x64 runtime function table" << std::endl;
+        }
+        auto bytes = get_bytes_at_offset(functions.offset, std::min<std::uint64_t>(functions.size, max_functions * 12));
+        bool warned_range = false;
+        for (size_t pos = 0; bytes && pos + 12 <= bytes->size(); pos += 12) {
+            runtime_function entry{functions.offset + pos, read<std::uint32_t>(*bytes, pos),
+                read<std::uint32_t>(*bytes, pos+4), read<std::uint32_t>(*bytes, pos+8), {}};
+            // Padding can precede valid entries. EndAddress is exclusive.
+            if (!entry.begin && !entry.end && !entry.unwind_rva) continue;
+            if (entry.begin >= entry.end || entry.end > opt.SizeOfImage) {
+                if (!warned_range) {
+                    PRINT_WARNING << "Skipping invalid x64 runtime function ranges" << std::endl;
+                    warned_range = true;
+                }
+                continue;
+            }
+            if (entry.unwind_rva && !(entry.unwind_rva & 1)) {
+                auto [it, fresh] = cache.try_emplace(entry.unwind_rva);
+                if (fresh) {
+                    it->second = decode(entry.unwind_rva);
+                    if (!it->second) {
+                        CAPPED_LOGGING_WARNING
+                            PRINT_WARNING << "Invalid x64 unwind info at RVA " << entry.unwind_rva << std::endl;
+                        CAPPED_LOGGING_END
+                    }
+                }
+                entry.unwind = it->second;
+            }
+            _exceptions.push_back(entry);
+        }
+    }
+
+    if (!_config) return;
+    const bool wide = opt.Magic == 0x20b;
+    const size_t width = wide ? 8 : 4;
+    Region table;
+    // Newer images identify the table by a one-based section number and
+    // section-relative offset. Older images can carry its VA instead.
+    const auto index = _config->DynamicValueRelocTableSection;
+    const auto offset = _config->DynamicValueRelocTableOffset;
+    if (index && index <= _sections.size()) {
+        const auto& section = _sections[index - 1];
+        if (offset < section->get_size_of_raw_data())
+            table = locate(std::uint64_t(section->get_virtual_address()) + offset);
+    }
+    if (!table.size) {
+        const auto va = _config->DynamicValueRelocTable;
+        if (!va || va < opt.ImageBase) {
+            if (index || va) {
+                PRINT_WARNING << "Invalid dynamic relocation location" << std::endl;
+            }
+            return;
+        }
+        table = locate(va - opt.ImageBase);
+    }
+    if (table.size < 8) {
+        PRINT_WARNING << "Truncated dynamic relocation header" << std::endl;
+        return;
+    }
+    auto header = get_bytes_at_offset(table.offset, 8);
+    if (!header || header->size() != 8) return;
+    const auto version = read<std::uint32_t>(*header, 0);
+    const auto length = read<std::uint32_t>(*header, 4);
+    if ((version != 1 && version != 2) || length > table.size - 8 || length > 16 * 1024 * 1024) {
+        PRINT_WARNING << "Invalid or unsupported dynamic relocation table" << std::endl;
+        return;
+    }
+    auto bytes = get_bytes_at_offset(table.offset + 8, length);
+    const size_t minimum = version == 1 ? width + 4 : width + 16;
+    size_t pos = 0;
+    while (bytes && pos + minimum <= bytes->size() && _dynamic_relocations.size() < 65536) {
+        auto symbol_pos = pos + (version == 1 ? 0 : 8);
+        auto symbol = wide ? read<std::uint64_t>(*bytes, symbol_pos) : read<std::uint32_t>(*bytes, symbol_pos);
+        auto size = read<std::uint32_t>(*bytes, pos + (version == 1 ? width : 4));
+        auto prefix = version == 1 ? static_cast<std::uint32_t>(minimum) : read<std::uint32_t>(*bytes, pos);
+        if (prefix < minimum || prefix > bytes->size() - pos || size > bytes->size() - pos - prefix) break;
+        _dynamic_relocations.push_back({table.offset + 8 + pos, symbol, size, prefix, version});
+        pos += prefix + size;
+    }
+    if (pos != length) {
+        PRINT_WARNING << "Incomplete dynamic relocation data" << std::endl;
+    }
+}
+} // namespace mana

@@ -73,6 +73,31 @@ typedef std::shared_ptr<std::vector<pSection> > shared_sections;
 typedef std::shared_ptr<std::vector<pResource> > shared_resources;
 typedef std::shared_ptr<const std::vector<std::uint8_t> > shared_bytes;
 typedef std::shared_ptr<const std::vector<pexported_function> > shared_exports;
+struct bound_module {
+    std::uint64_t offset;
+    std::uint32_t timestamp;
+    std::uint16_t name_offset, count;
+    std::string name;
+    std::vector<bound_module> forwarders;
+};
+
+struct unwind_info {
+    std::uint64_t offset;
+    std::uint8_t version, flags, prolog, frame_register, frame_offset;
+    std::vector<std::uint16_t> slots;
+    std::optional<std::uint32_t> handler, chained_begin, chained_end, chained_unwind;
+};
+
+struct runtime_function {
+    std::uint64_t offset;
+    std::uint32_t begin, end, unwind_rva;
+    std::shared_ptr<const unwind_info> unwind;
+};
+
+struct dynamic_relocation {
+    std::uint64_t offset, symbol;
+    std::uint32_t size, header_size, version;
+};
 
 typedef std::shared_ptr<const std::vector<pdebug_directory_entry> > shared_debug_info;
 typedef std::shared_ptr<const std::vector<pimage_base_relocation> > shared_relocations;
@@ -99,6 +124,10 @@ public:
 	DECLSPEC std::uint64_t get_filesize() const;
 
     const std::vector<std::string>& get_warnings() const { return _warnings; }
+    const std::vector<runtime_function>& get_exceptions() const { return _exceptions; }
+    const std::vector<bound_module>& get_bound_imports() const { return _bound_imports; }
+    const std::vector<dynamic_relocation>& get_dynamic_relocations() const { return _dynamic_relocations; }
+
     // A name supplied to create_from_bytes is for display only.
     bool is_file_backed() const { return _file_backed; }
 
@@ -447,6 +476,7 @@ private:
 	 *	Implemented in resources.cpp
 	 */
 	bool _parse_debug();
+    void _parse_extended_directories();
 
 	/**
 	 *	@brief	Parses the certificate information (Authenticode) of a PE.
@@ -547,6 +577,9 @@ private:
 	std::vector<pwin_certificate>					_certificates;
 	std::optional<rich_header>                   _rich_header;
     std::vector<std::string> _warnings;
+    std::vector<runtime_function> _exceptions;
+    std::vector<bound_module> _bound_imports;
+    std::vector<dynamic_relocation> _dynamic_relocations;
 };
 
 

@@ -142,6 +142,7 @@ endif()
 add_definitions(-DWITH_MANACOMMONS) # Use functions from manacommons.
 set(MANAPE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/manape/pe.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/manape/directories.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/manape/nt_values.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/manape/utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/manape/imports.cpp

@@ -339,8 +339,7 @@ typedef std::shared_ptr<vs_version_info_t> pversion_info;
 
 // ----------------------------------------------------------------------------
 
-// Non-standard enum. No information regarding underlying structures is kept.
-// If you need a more complete parsing here, let me know.
+// A complete directory entry can have an unsupported or malformed payload.
 typedef struct debug_directory_entry_t
 {
 	std::uint32_t	Characteristics;
@@ -351,7 +350,11 @@ typedef struct debug_directory_entry_t
 	std::uint32_t	SizeofData;
 	std::uint32_t	AddressOfRawData;
 	std::uint32_t	PointerToRawData;
-	std::string		Filename; // Non-standard!
+	std::string     Filename;
+    std::uint64_t FileOffset = 0;
+    std::uint32_t Signature = 0, Age = 0, PdbOffset = 0, PdbTimeDateStamp = 0;
+    std::uint8_t Guid[16] = {};
+	bool PayloadDecoded = false;
 } debug_directory_entry;
 typedef std::shared_ptr<debug_directory_entry> pdebug_directory_entry;
 
@@ -454,6 +457,25 @@ typedef struct image_load_config_directory_t
 	std::uint64_t GuardAddressTakenIatEntryCount;
 	std::uint64_t	GuardLongJumpTargetTable;
 	std::uint64_t GuardLongJumpTargetCount;
+	std::uint64_t DynamicValueRelocTable;
+	std::uint64_t CHPEMetadataPointer;
+	std::uint64_t GuardRFFailureRoutine;
+	std::uint64_t GuardRFFailureRoutineFunctionPointer;
+	std::uint32_t DynamicValueRelocTableOffset;
+	std::uint16_t DynamicValueRelocTableSection;
+	std::uint16_t Reserved2;
+	std::uint64_t GuardRFVerifyStackPointerFunctionPointer;
+	std::uint32_t HotPatchTableOffset;
+	std::uint32_t Reserved3;
+	std::uint64_t EnclaveConfigurationPointer;
+	std::uint64_t VolatileMetadataPointer;
+	std::uint64_t GuardEHContinuationTable;
+	std::uint64_t GuardEHContinuationCount;
+	std::uint64_t GuardXFGCheckFunctionPointer;
+	std::uint64_t GuardXFGDispatchFunctionPointer;
+	std::uint64_t GuardXFGTableDispatchFunctionPointer;
+	std::uint64_t CastGuardOsDeterminedFailureMode;
+	std::uint64_t GuardMemcpyFunctionPointer;
 } image_load_config_directory;
 
 // ----------------------------------------------------------------------------

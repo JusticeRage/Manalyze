@@ -1439,6 +1439,46 @@ BOOST_AUTO_TEST_CASE(parse_exports)
 
 // ----------------------------------------------------------------------------
 
+BOOST_AUTO_TEST_CASE(runtime_functions_and_diagnostics)
+{
+    mana::PE image("testfiles/manatest3.exe");
+    BOOST_REQUIRE(image.is_valid());
+    const auto& functions = image.get_exceptions();
+    BOOST_REQUIRE_EQUAL(functions.size(), 40u);
+    BOOST_REQUIRE(functions.front().unwind);
+    BOOST_CHECK_EQUAL(functions.front().unwind->slots.size(), 4u);
+    BOOST_CHECK_EQUAL(functions.front().unwind->prolog, 27);
+    BOOST_CHECK(image.get_warnings().empty());
+
+    auto bytes = read_binary_file("testfiles/manatest3.exe");
+    write_u32(bytes, functions.front().offset + 8, 0xfffffff0);
+    ErrorCapture errors;
+    auto partial = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "invalid-unwind.exe");
+    BOOST_REQUIRE(partial && partial->is_valid());
+    BOOST_REQUIRE_EQUAL(partial->get_exceptions().size(), functions.size());
+    BOOST_CHECK(!partial->get_exceptions().front().unwind);
+    BOOST_REQUIRE(!partial->get_warnings().empty());
+    BOOST_CHECK_NE(partial->get_warnings().front().find("unwind"), std::string::npos);
+    BOOST_CHECK(image.get_warnings().empty());
+}
+
+BOOST_AUTO_TEST_CASE(bound_import_directory)
+{
+    auto bytes = read_binary_file("testfiles/manatest.exe");
+    const unsigned int pos = 0x380;
+    write_u32(bytes, 0x1c0, pos);
+    write_u32(bytes, 0x1c4, 24);
+    std::fill(bytes.begin() + pos, bytes.begin() + pos + 24, 0);
+    write_u32(bytes, pos, 123);
+    write_u32(bytes, pos + 4, 16);
+    std::memcpy(bytes.data() + pos + 16, "abc.dll", 8);
+    auto image = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "bound.exe");
+    BOOST_REQUIRE(image && image->is_valid());
+    BOOST_REQUIRE_EQUAL(image->get_bound_imports().size(), 1u);
+    BOOST_CHECK_EQUAL(image->get_bound_imports().front().name, "abc.dll");
+    BOOST_CHECK_EQUAL(image->get_bound_imports().front().timestamp, 123u);
+}
+
 BOOST_AUTO_TEST_CASE(parse_debug_info)
 {
 	mana::PE pe("testfiles/manatest.exe");

@@ -1230,6 +1230,7 @@ bool PE::_parse_directories(detail::WorkBudget& rich_budget,
 	_parse_tls();
 	_parse_config();
 	_parse_certificates();
+	_parse_extended_directories();
 	_parse_rich_header(rich_budget, stats);
 	return true;
 }
@@ -1595,6 +1596,9 @@ bool PE::_parse_config()
 		void* destination;
 		std::uint64_t size;
 	};
+	// PE32 stores ProcessHeapFlags before ProcessAffinityMask.
+	const config_field affinity{&config.ProcessAffinityMask, architecture_field_size};
+	const config_field heap_flags{&config.ProcessHeapFlags, 4};
 	const config_field fields[] = {
 		{&config.TimeDateStamp, 4},
 		{&config.MajorVersion, 2},
@@ -1607,8 +1611,8 @@ bool PE::_parse_config()
 		{&config.LockPrefixTable, architecture_field_size},
 		{&config.MaximumAllocationSize, architecture_field_size},
 		{&config.VirtualMemoryThreshold, architecture_field_size},
-		{&config.ProcessAffinityMask, architecture_field_size},
-		{&config.ProcessHeapFlags, 4},
+		architecture_field_size == 4 ? heap_flags : affinity,
+		architecture_field_size == 4 ? affinity : heap_flags,
 		{&config.CSDVersion, 2},
 		{&config.Reserved1, 2},
 		{&config.EditList, architecture_field_size},
@@ -1624,7 +1628,26 @@ bool PE::_parse_config()
 		{&config.GuardAddressTakenIatEntryTable, architecture_field_size},
 		{&config.GuardAddressTakenIatEntryCount, architecture_field_size},
 		{&config.GuardLongJumpTargetTable, architecture_field_size},
-		{&config.GuardLongJumpTargetCount, architecture_field_size}
+		{&config.GuardLongJumpTargetCount, architecture_field_size},
+		{&config.DynamicValueRelocTable, architecture_field_size},
+		{&config.CHPEMetadataPointer, architecture_field_size},
+		{&config.GuardRFFailureRoutine, architecture_field_size},
+		{&config.GuardRFFailureRoutineFunctionPointer, architecture_field_size},
+		{&config.DynamicValueRelocTableOffset, 4},
+		{&config.DynamicValueRelocTableSection, 2},
+		{&config.Reserved2, 2},
+		{&config.GuardRFVerifyStackPointerFunctionPointer, architecture_field_size},
+		{&config.HotPatchTableOffset, 4},
+		{&config.Reserved3, 4},
+		{&config.EnclaveConfigurationPointer, architecture_field_size},
+		{&config.VolatileMetadataPointer, architecture_field_size},
+		{&config.GuardEHContinuationTable, architecture_field_size},
+		{&config.GuardEHContinuationCount, architecture_field_size},
+		{&config.GuardXFGCheckFunctionPointer, architecture_field_size},
+		{&config.GuardXFGDispatchFunctionPointer, architecture_field_size},
+		{&config.GuardXFGTableDispatchFunctionPointer, architecture_field_size},
+		{&config.CastGuardOsDeterminedFailureMode, architecture_field_size},
+		{&config.GuardMemcpyFunctionPointer, architecture_field_size}
 	};
 	for (const auto& field : fields)
 	{
