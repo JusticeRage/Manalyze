@@ -767,60 +767,59 @@ class PE:
         return self.parse_resources_directory(directory.VirtualAddress, directory.Size)
 
     def parse_resources_directory(self, rva, size=0, base_rva=None, level=0, dirs=None):
-        base = rva if base_rva is None else base_rva
-        limit = base + (size or len(self._data))
+        tree = self.native.resource_tree
+        if not tree:
+            return None
+        root = self.OPTIONAL_HEADER.DATA_DIRECTORY[2].VirtualAddress
+        if base_rva is not None and base_rva != root:
+            raise PEFormatError("Expected the declared resource root")
         seen = set(dirs or ())
-        remaining = 65536
-        name_budget = 1024*1024
 
-        def walk(address, depth, kind):
-            nonlocal remaining, name_budget
-            if depth > 8 or address in seen or not base <= address <= limit - 16:
-                self._warn(f"Invalid or repeated resource directory at {address:#x}")
+        def walk(node, address, kind):
+            if address in seen:
+                self._warn(f"Repeated resource directory at {address:#x}")
                 return None
             seen.add(address)
-            header = Structure("IMAGE_RESOURCE_DIRECTORY", self.get_offset_from_rva(address),
-                               "I:Characteristics I:TimeDateStamp H:MajorVersion H:MinorVersion "
-                               "H:NumberOfNamedEntries H:NumberOfIdEntries", self._data)
-            count = header.NumberOfNamedEntries + header.NumberOfIdEntries
-            if count > (limit - address - 16) // 8:
-                self._warn("Resource directory entries exceed the declared extent")
-                return None
+            header = Structure._record("IMAGE_RESOURCE_DIRECTORY", node["offset"], 16, {
+                "Characteristics": (0, node["characteristics"]), "TimeDateStamp": (4, node["timestamp"]),
+                "MajorVersion": (8, node["major"]), "MinorVersion": (10, node["minor"]),
+                "NumberOfNamedEntries": (12, node["named"]), "NumberOfIdEntries": (14, node["ids"])})
             entries = []
-            for i in range(count):
-                pos = address + 16 + 8*i
-                if remaining <= 0 or pos + 8 > limit:
-                    self._warn("Resource directory limit reached")
-                    break
-                remaining -= 1
-                desc = self.parse_resource_entry(pos)
-                name, ident = None, desc.Id
-                if desc.NameIsString:
-                    start = base + desc.NameOffset
-                    count = self.get_word_at_rva(start)
-                    if count is None or start + 2 + count*2 > limit or count*2 > name_budget:
-                        self._warn("Invalid resource name")
-                        continue
-                    name_budget -= count*2
-                    name = self.get_data(start + 2, count*2).decode("utf-16le", "replace")
-                    ident = None
-                target = base + desc.OffsetToDirectory
-                if desc.DataIsDirectory:
-                    child = walk(target, depth+1, ident if depth == 0 else kind)
+            for item in node["entries"]:
+                desc = Structure._record("IMAGE_RESOURCE_DIRECTORY_ENTRY", item["offset"], 8, {
+                    "Name": (0, item["name_or_id"]), "OffsetToData": (4, item["target"])})
+                vars(desc).update(NameOffset=desc.Name & 0x7fffffff, Id=desc.Name & 0xffff,
+                                  NameIsString=desc.Name >> 31, DataIsDirectory=desc.OffsetToData >> 31,
+                                  OffsetToDirectory=desc.OffsetToData & 0x7fffffff)
+                name, ident = (item["name"], None) if desc.NameIsString else (None, desc.Id)
+                if "directory" in item:
+                    child = walk(item["directory"], root + desc.OffsetToDirectory, ident if address == root else kind)
                     if child:
                         entries.append(_View(struct=desc, id=ident, name=name, directory=child))
-                elif target <= limit - 16:
-                    data = self.parse_resource_data_entry(target)
+                else:
+                    raw = item["data"]
+                    data = Structure._record("IMAGE_RESOURCE_DATA_ENTRY", raw["offset"], 16, {
+                        "OffsetToData": (0, raw["rva"]), "Size": (4, raw["size"]),
+                        "CodePage": (8, raw["code_page"]), "Reserved": (12, raw["reserved"])})
                     leaf = _View(struct=data, lang=desc.Id & 1023, sublang=desc.Id >> 10)
                     entries.append(_View(struct=desc, id=ident, name=name, data=leaf))
                     if kind == 16:
-                        # Keep the leaf and its siblings even if decoding this value fails.
                         try:
                             self.parse_version_information(data)
                         except PEFormatError as exc:
                             self._warn(f"Invalid version information: {exc}")
             return _View(struct=header, entries=entries)
-        return walk(rva, level, None)
+
+        if rva == root:
+            return walk(tree, root, None)
+        for group in tree["entries"]:
+            if "directory" not in group:
+                continue
+            kind = group["name_or_id"]
+            for item in [group, *group["directory"]["entries"]]:
+                if "directory" in item and root + (item["target"] & 0x7fffffff) == rva:
+                    return walk(item["directory"], rva, kind)
+        return None
 
     def parse_version_information(self, version_struct):
         start = self.get_offset_from_rva(version_struct.OffsetToData)

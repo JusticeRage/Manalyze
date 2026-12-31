@@ -199,11 +199,16 @@ typedef std::shared_ptr<exported_function> pexported_function;
 
 // ----------------------------------------------------------------------------
 
+struct image_resource_directory_t;
+struct image_resource_data_entry_t;
 typedef struct image_resource_directory_entry_t
 {
 	std::uint32_t	NameOrId;
 	std::uint32_t OffsetToData;
 	std::string		NameStr; // Non-standard!
+	std::uint64_t FileOffset = 0;
+	std::shared_ptr<image_resource_directory_t> Directory;
+	std::shared_ptr<image_resource_data_entry_t> Data;
 } image_resource_directory_entry;
 typedef std::shared_ptr<image_resource_directory_entry> pimage_resource_directory_entry;
 
@@ -218,6 +223,7 @@ typedef struct image_resource_directory_t
 	std::uint16_t	NumberOfNamedEntries;
 	std::uint16_t	NumberOfIdEntries;
 	std::vector<pimage_resource_directory_entry> Entries;
+	std::uint64_t FileOffset = 0;
 } image_resource_directory;
 typedef std::shared_ptr<image_resource_directory> pimage_resource_directory;
 
@@ -229,6 +235,7 @@ typedef struct image_resource_data_entry_t
 	std::uint32_t	Size;
 	std::uint32_t	Codepage;
 	std::uint32_t	Reserved;
+	std::uint64_t FileOffset = 0;
 } image_resource_data_entry;
 
 // ----------------------------------------------------------------------------

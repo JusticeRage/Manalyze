@@ -347,7 +347,11 @@ Collections:
 - ``sections``: list of ``Section`` objects.
 - ``imports``: list of ``ImportedLibrary`` objects.
 - ``exports``: list of ``ExportedFunction`` objects.
-- ``resources``: list of ``Resource`` objects.
+- ``resources`` lists distinct resource payloads. ``resource_tree`` retains
+  directory headers, offsets and aliases at the type, name and language
+  levels. ``resources_partial`` reports skipped or truncated records.
+  The parser limits each directory to 4096 entries, all directories to
+  10000 entries in total and resource names to 1 MiB of UTF-16 data.
 - ``parse_version_info(file_offset, size)`` interprets one bounded version
   resource even if enumeration reached its limits. It returns the same
   dictionary as ``Resource.interpret_version_info()`` or ``None``. Unknown

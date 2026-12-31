@@ -23,12 +23,13 @@
 #include "manape/resources.h"
 
 #include <limits>
+#include <set>
 
 namespace mana
 {
 
 namespace {
-	constexpr size_t MAX_RESOURCE_DIRECTORY_ENTRIES = 0x100;
+	constexpr size_t MAX_RESOURCE_DIRECTORY_ENTRIES = 4096;
 	constexpr size_t MAX_RESOURCE_ENTRIES = 10000;
 	constexpr std::uint64_t IMAGE_RESOURCE_DIRECTORY_SIZE = 16;
 	constexpr std::uint64_t IMAGE_RESOURCE_DATA_ENTRY_SIZE = 16;
@@ -115,7 +116,7 @@ namespace {
 }
 
 PE::resource_directory_result PE::_read_image_resource_directory(image_resource_directory& dir,
-	size_t& remaining_entries, std::uint64_t relative_offset) const
+	size_t& remaining_entries, size_t& name_bytes, std::uint64_t relative_offset)
 {
 	if (!_ioh || _file_handle == nullptr) {
 		return resource_directory_result::read_error;
@@ -131,8 +132,11 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 		CAPPED_LOGGING_END
 		return resource_directory_result::read_error;
 	}
+	const auto size_hint = _ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].Size;
+	const auto limit = size_hint ? std::min(_file_size, root_offset + size_hint) : _file_size;
 	const std::uint64_t target = root_offset + relative_offset;
-	if (!fits_file_range(target, IMAGE_RESOURCE_DIRECTORY_SIZE, _file_size) ||
+	dir.FileOffset = target;
+	if (!fits_file_range(target, IMAGE_RESOURCE_DIRECTORY_SIZE, limit) ||
 		!seek_absolute(_file_handle.get(), target)) {
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY bounds."
@@ -153,10 +157,16 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 
 	const size_t entry_count = static_cast<size_t>(dir.NumberOfIdEntries) +
 		static_cast<size_t>(dir.NumberOfNamedEntries);
+	if (entry_count > (limit - target - IMAGE_RESOURCE_DIRECTORY_SIZE) / 8) {
+		CAPPED_LOGGING_ERROR
+		PRINT_ERROR << "Resource directory entries exceed the declared extent." << std::endl;
+		CAPPED_LOGGING_END
+		return resource_directory_result::read_error;
+	}
 	if (entry_count > MAX_RESOURCE_DIRECTORY_ENTRIES || entry_count > remaining_entries)
 	{
 		CAPPED_LOGGING_ERROR
-		PRINT_ERROR << "The PE's resource section exceeds the parsing limits. Resources will not be parsed."
+		PRINT_ERROR << "The PE's resource section exceeds the parsing limits. Enumeration is incomplete."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		CAPPED_LOGGING_END
 		return resource_directory_result::limit_exceeded;
@@ -173,6 +183,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 	for (size_t i = 0; i < entry_count; ++i)
 	{
 		auto entry = std::make_shared<image_resource_directory_entry>();
+		entry->FileOffset = target + IMAGE_RESOURCE_DIRECTORY_SIZE + 8*i;
 		size = 2*sizeof(std::uint32_t);
 		memset(entry.get(), 0, size);
 		if (size != fread(entry.get(), 1, size, _file_handle.get()))
@@ -209,7 +220,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 			}
 			if (valid_name &&
 				(name_offset > std::numeric_limits<unsigned int>::max() ||
-				!fits_file_range(name_offset, sizeof(std::uint16_t), _file_size) ||
+				!fits_file_range(name_offset, sizeof(std::uint16_t), limit) ||
 				!seek_absolute(_file_handle.get(), name_offset))) {
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY_ENTRY name bounds."
@@ -222,7 +233,8 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 			if (valid_name &&
 				(sizeof(name_length) != fread(&name_length, 1, sizeof(name_length), _file_handle.get()) ||
 				!fits_file_range(name_offset, sizeof(name_length) +
-					2 * static_cast<std::uint64_t>(name_length), _file_size) ||
+					2 * static_cast<std::uint64_t>(name_length), limit) ||
+				2u * name_length > name_bytes ||
 				!utils::read_string_at_offset(_file_handle.get(),
 					static_cast<unsigned int>(name_offset), entry->NameStr, true))) {
 				CAPPED_LOGGING_ERROR
@@ -238,8 +250,10 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 				return resource_directory_result::read_error;
 			}
 			if (!valid_name) {
+				_resources_partial = true;
 				continue;
 			}
+			name_bytes -= 2u * name_length;
 		}
 
 		dir.Entries.push_back(entry);
@@ -252,13 +266,10 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 
 bool PE::_parse_resources()
 {
-	const size_t original_resource_count = _resource_table.size();
 	size_t remaining_entries = MAX_RESOURCE_ENTRIES;
-	auto abort_resource_parse = [&]() {
-		_resource_table.resize(original_resource_count);
-		return false;
-	};
-
+	size_t name_bytes = 1024 * 1024;
+	std::set<std::pair<std::uint32_t, std::uint32_t>> payloads;
+	bool warned_duplicate = false;
 	if (!_ioh || _file_handle == nullptr) {
 		return false;
 	}
@@ -267,46 +278,56 @@ bool PE::_parse_resources()
 		return true;
 	}
 
+	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE];
 	image_resource_directory root;
-	const auto root_result = _read_image_resource_directory(root, remaining_entries);
-	if (root_result == resource_directory_result::limit_exceeded) {
-		return abort_resource_parse();
-	}
-	if (root_result == resource_directory_result::read_error) {
+	if (_read_image_resource_directory(root, remaining_entries, name_bytes) != resource_directory_result::success) {
+		_resources_partial = true;
 		return false;
 	}
+	_resource_tree = std::make_shared<image_resource_directory>(std::move(root));
 
 	// Read Type directories
-	for (std::vector<pimage_resource_directory_entry>::iterator it = root.Entries.begin() ; it != root.Entries.end() ; ++it)
+	for (std::vector<pimage_resource_directory_entry>::iterator it = _resource_tree->Entries.begin() ; it != _resource_tree->Entries.end() ; ++it)
 	{
-		image_resource_directory type;
-		const auto type_result = _read_image_resource_directory(
-			type, remaining_entries, (*it)->OffsetToData & 0x7FFFFFFF);
-		if (type_result == resource_directory_result::limit_exceeded) {
-			return abort_resource_parse();
-		}
-		if (type_result == resource_directory_result::read_error) {
+		if (!((*it)->OffsetToData & 0x80000000u)) {
+			_resources_partial = true;
 			continue;
 		}
+		auto type_dir = std::make_shared<image_resource_directory>();
+		if (_read_image_resource_directory(*type_dir, remaining_entries, name_bytes,
+			(*it)->OffsetToData & 0x7fffffffu) != resource_directory_result::success) {
+			_resources_partial = true;
+			if (!remaining_entries) return false;
+			continue;
+		}
+		(*it)->Directory = type_dir;
+		auto& type = *type_dir;
 
 		// Read Name directory
 		for (std::vector<pimage_resource_directory_entry>::iterator it2 = type.Entries.begin() ; it2 != type.Entries.end() ; ++it2)
 		{
-			image_resource_directory name;
-			const auto name_result = _read_image_resource_directory(
-				name, remaining_entries, (*it2)->OffsetToData & 0x7FFFFFFF);
-			if (name_result == resource_directory_result::limit_exceeded) {
-				return abort_resource_parse();
-			}
-			if (name_result == resource_directory_result::read_error) {
+			if (!((*it2)->OffsetToData & 0x80000000u)) {
+				_resources_partial = true;
 				continue;
 			}
+			auto name_dir = std::make_shared<image_resource_directory>();
+			if (_read_image_resource_directory(*name_dir, remaining_entries, name_bytes,
+				(*it2)->OffsetToData & 0x7fffffffu) != resource_directory_result::success) {
+				_resources_partial = true;
+				if (!remaining_entries) return false;
+				continue;
+			}
+			(*it2)->Directory = name_dir;
+			auto& name = *name_dir;
 
 			// Read the IMAGE_RESOURCE_DATA_ENTRY
 			for (std::vector<pimage_resource_directory_entry>::iterator it3 = name.Entries.begin() ; it3 != name.Entries.end() ; ++it3)
 			{
-				image_resource_data_entry entry;
-				memset(&entry, 0, sizeof(image_resource_data_entry));
+				image_resource_data_entry entry{};
+				if ((*it3)->OffsetToData & 0x80000000u) {
+					_resources_partial = true;
+					continue;
+				}
 
 				const std::uint64_t data_entry_rva =
 					static_cast<std::uint64_t>(_ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress) +
@@ -317,10 +338,12 @@ bool PE::_parse_resources()
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY relative RVA."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
+					_resources_partial = true;
 					continue;
 				}
 				const std::uint64_t data_entry_offset = rva_to_offset(data_entry_rva);
 				if (!data_entry_offset ||
+					(directory.Size && !fits_file_range((*it3)->OffsetToData, IMAGE_RESOURCE_DATA_ENTRY_SIZE, directory.Size)) ||
 					!fits_file_range(data_entry_offset, IMAGE_RESOURCE_DATA_ENTRY_SIZE, _file_size) ||
 					!seek_absolute(_file_handle.get(), data_entry_offset))
 				{
@@ -328,16 +351,21 @@ bool PE::_parse_resources()
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY bounds."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
+					_resources_partial = true;
 					continue;
 				}
 
-				if (sizeof(image_resource_data_entry) != fread(&entry, 1, sizeof(image_resource_data_entry), _file_handle.get()))
+				if (IMAGE_RESOURCE_DATA_ENTRY_SIZE != fread(&entry, 1, IMAGE_RESOURCE_DATA_ENTRY_SIZE, _file_handle.get()))
 				{
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DATA_ENTRY." << DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
+					_resources_partial = true;
 					continue;
 				}
+
+				entry.FileOffset = data_entry_offset;
+				(*it3)->Data = std::make_shared<image_resource_data_entry>(entry);
 
 				// Flatten the resource tree.
 				std::string r_name;
@@ -390,6 +418,7 @@ bool PE::_parse_resources()
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY payload bounds."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
+					_resources_partial = true;
 					continue;
 				}
 				const std::uint32_t offset = static_cast<std::uint32_t>(payload_offset);
@@ -404,27 +433,16 @@ bool PE::_parse_resources()
 						PRINT_WARNING << "Resource " << id << " has a size of 0!" << DEBUG_INFO_INSIDEPE << std::endl;
 					}
 					CAPPED_LOGGING_END
+					_resources_partial = true;
 					continue;
 				}
 
-				// Sanity check: verify that no resource is already pointing to the given offset.
-				bool is_malformed = false;
-				for (auto it4 = _resource_table.begin() ; it4 != _resource_table.end() ; ++it4)
-				{
-					if (*it4 != nullptr && (*it4)->get_offset() == offset && (*it4)->get_size() == entry.Size)
-					{
-						// Only print this error message once to avoid flooding stderr.
-						static bool warned_once = false;
-						if (!warned_once) {
-							PRINT_WARNING << "The PE contains duplicate resources. It was almost certainly crafted manually."
-										  << DEBUG_INFO_INSIDEPE << std::endl;
-							warned_once = true;
-						}
-						is_malformed = true;
-						break;
+				// The tree preserves aliases. The flat API exposes each payload once.
+				if (!payloads.emplace(offset, entry.Size).second) {
+					if (!warned_duplicate) {
+						PRINT_WARNING << "The PE contains duplicate resources." << DEBUG_INFO_INSIDEPE << std::endl;
+						warned_duplicate = true;
 					}
-				}
-				if (is_malformed) {  // Duplicate resource. Do not add it again.
 					continue;
 				}
 

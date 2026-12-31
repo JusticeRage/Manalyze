@@ -234,6 +234,8 @@ public:
 		return _ioh;
 	}
 
+	DECLSPEC std::shared_ptr<const image_resource_directory> get_resource_tree() const { return _resource_tree; }
+	bool resources_partial() const { return _resources_partial; }
 	const std::optional<image_export_directory>& get_export_directory() const { return _ied; }
 
 	DECLSPEC shared_resources get_resources() const {
@@ -544,8 +546,8 @@ private:
 	};
 
 	resource_directory_result _read_image_resource_directory(image_resource_directory& dir,
-												  size_t& remaining_entries,
-												  std::uint64_t relative_offset = 0) const;
+												  size_t& remaining_entries, size_t& name_bytes,
+												  std::uint64_t relative_offset = 0);
 
 	std::string							_path;
 	std::string							_resource_path;
@@ -577,6 +579,8 @@ private:
 	std::optional<image_tls_directory>			_tls;
 	std::optional<image_load_config_directory>	_config;
 	std::vector<delay_load_directory_table> _delay_tables;
+	pimage_resource_directory _resource_tree;
+	bool _resources_partial = false;
 	std::vector<pwin_certificate>					_certificates;
 	std::optional<rich_header>                   _rich_header;
     std::vector<std::string> _warnings;

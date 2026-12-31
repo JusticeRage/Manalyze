@@ -413,6 +413,8 @@ def test_oversized_resource_count():
     offset = pe.get_offset_from_rva(directory(pe, 2)[0])
     struct.pack_into("<HH", data, offset + 12, 65535, 65535)
     parsed = pefile.PE(data=data)
+    assert parsed.native.resources_partial
+    assert parsed.native.resource_tree is None
     assert not hasattr(parsed, "DIRECTORY_ENTRY_RESOURCE")
     assert any("entries exceed" in w for w in parsed.get_warnings())
 

@@ -186,6 +186,7 @@ BOOST_AUTO_TEST_CASE(reject_overflowing_bitmap_palette_offset)
 BOOST_AUTO_TEST_CASE(reject_resource_directory_over_entry_limit)
 {
 	auto bytes = make_repeated_resource_tree(257, 1, 1);
+	write_u16(bytes, 0x200e, 4097);
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "resource-entry-limit.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
 	auto resources = pe->get_resources();
@@ -193,14 +194,17 @@ BOOST_AUTO_TEST_CASE(reject_resource_directory_over_entry_limit)
 	BOOST_CHECK(resources->empty());
 }
 
-BOOST_AUTO_TEST_CASE(reject_resource_tree_over_total_budget)
+BOOST_AUTO_TEST_CASE(keep_resources_before_total_budget_exhaustion)
 {
 	auto bytes = make_repeated_resource_tree(40, 256, 1);
 	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "resource-budget.exe");
 	BOOST_REQUIRE(pe && pe->is_valid());
 	auto resources = pe->get_resources();
 	BOOST_REQUIRE(resources);
-	BOOST_CHECK(resources->empty());
+	BOOST_CHECK_EQUAL(resources->size(), 1);
+	BOOST_CHECK(pe->resources_partial());
+	BOOST_REQUIRE(pe->get_resource_tree());
+	BOOST_REQUIRE(pe->get_resource_tree()->Entries.front()->Directory);
 }
 
 BOOST_AUTO_TEST_CASE(reject_unmapped_resource_root_with_named_error)
@@ -696,6 +700,7 @@ void check_version_strings(const mana::pversion_info& version)
 BOOST_AUTO_TEST_CASE(parse_single_version_leaf_when_resource_enumeration_is_capped)
 {
 	auto bytes = make_repeated_resource_tree(257, 1, 1);
+	write_u16(bytes, 0x200e, 4097);
 	const auto blob = read_version_blob();
 	while (bytes.size() % 4) bytes.push_back(0);
 	const auto offset = static_cast<std::uint32_t>(bytes.size());

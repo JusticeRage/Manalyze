@@ -409,6 +409,41 @@ py::dict to_dict(const mana::fixed_file_info& info)
 	return d;
 }
 
+py::dict resource_tree(const mana::image_resource_directory& dir)
+{
+	py::dict result;
+	result["offset"] = dir.FileOffset;
+	result["characteristics"] = dir.Characteristics;
+	result["timestamp"] = dir.TimeDateStamp;
+	result["major"] = dir.MajorVersion;
+	result["minor"] = dir.minorVersion;
+	result["named"] = dir.NumberOfNamedEntries;
+	result["ids"] = dir.NumberOfIdEntries;
+	py::list entries;
+	for (const auto& entry : dir.Entries) {
+		if (!entry->Directory && !entry->Data) continue;
+		py::dict item;
+		item["offset"] = entry->FileOffset;
+		item["name_or_id"] = entry->NameOrId;
+		item["name"] = entry->NameStr;
+		item["target"] = entry->OffsetToData;
+		if (entry->Directory) item["directory"] = resource_tree(*entry->Directory);
+		if (entry->Data) {
+			const auto& leaf = *entry->Data;
+			py::dict data;
+			data["offset"] = leaf.FileOffset;
+			data["rva"] = leaf.OffsetToData;
+			data["size"] = leaf.Size;
+			data["code_page"] = leaf.Codepage;
+			data["reserved"] = leaf.Reserved;
+			item["data"] = data;
+		}
+		entries.append(item);
+	}
+	result["entries"] = entries;
+	return result;
+}
+
 py::list version_children(const std::vector<mana::version_block>& blocks)
 {
 	py::list result;
@@ -762,6 +797,12 @@ PYBIND11_MODULE(_manalyze, m)
 		.def("parse_version_info", [](const mana::PE& pe, std::uint32_t offset, std::uint32_t size) {
 			return version_result([&] { return pe.parse_version_info(offset, size); });
 		}, py::arg("file_offset"), py::arg("size"))
+		.def_property_readonly("resources_partial", &mana::PE::resources_partial)
+		.def_property_readonly("resource_tree", [](const mana::PE& pe) -> py::object {
+			const auto root = pe.get_resource_tree();
+			if (!root) return py::none();
+			return resource_tree(*root);
+		})
 		.def_property_readonly("resources", [](const mana::PE& pe) {
 			py::list out;
 			auto resources = pe.get_resources();
