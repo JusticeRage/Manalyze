@@ -471,3 +471,17 @@ def test_native_offsets_and_relocation_ranges():
     assert [entry.rva for entry in words] == [entry.rva for entry in block.entries]
     assert pe.parse_image_base_relocation_list(rva, size - 1) is not None
     assert any("Incomplete relocation" in w for w in pe.get_warnings())
+
+
+def test_mapped_section_layouts_and_zero_offset():
+    data, pe = image()
+    last = pe.sections[-1]
+    struct.pack_into("<I", data, last.get_field_absolute_offset("VirtualAddress"), last.VirtualAddress + 128)
+    pe = pefile.PE(data=data, fast_load=True)
+    layout = pe.native.section_layouts[-1]
+    assert layout["offset"] == last.get_file_offset()
+    assert layout["rva"] == last.VirtualAddress
+    assert pe.native.mapped_rva(layout["raw"]) == layout["rva"]
+    assert pe.get_offset_from_rva(layout["rva"]) == layout["raw"]
+    assert pe.native.mapped_offset(0) == pe.native.mapped_rva(0) == 0
+    assert pe.native.mapped_offset(0xffffffff) is None

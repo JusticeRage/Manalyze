@@ -239,16 +239,14 @@ H:NumberOfRelocations H:NumberOfLinenumbers I:Characteristics
 
 
 class SectionStructure(Structure):
-    def __init__(self, native, offset, data, pe):
+    def __init__(self, native, offset, data, pe, layout=None):
         super().__init__("IMAGE_SECTION_HEADER", offset, _SECTION, data,
                          flags=("Characteristics", nt.SECTION_CHARACTERISTICS))
-        alignment = pe.OPTIONAL_HEADER.SectionAlignment
-        raw = pe.adjust_PointerToRawData(self.PointerToRawData)
-        if alignment < 4096 and self.PointerToRawData == self.VirtualAddress:
-            raw = self.VirtualAddress
-        virtual = pe.adjust_SectionAlignment(self.VirtualAddress, alignment, pe.OPTIONAL_HEADER.FileAlignment)
-        vars(self).update(_native=native, _data=data, PointerToRawData_adj=raw,
-                          VirtualAddress_adj=virtual, next_section_virtual_address=None)
+        if layout is None:
+            layout = next(s for s in pe.native.section_layouts if s["offset"] == offset)
+        vars(self).update(_native=native, _data=data, PointerToRawData_adj=layout["raw"],
+                          VirtualAddress_adj=layout["rva"], _mapped_size=layout["mapped_size"],
+                          next_section_virtual_address=None)
 
     def get_PointerToRawData_adj(self):
         return self.PointerToRawData_adj
@@ -260,12 +258,7 @@ class SectionStructure(Structure):
         return 0 <= offset - self.PointerToRawData_adj < self.SizeOfRawData
 
     def contains_rva(self, rva):
-        size = self.Misc_VirtualSize
-        if self.SizeOfRawData <= len(self._data) - self.PointerToRawData_adj:
-            size = max(size, self.SizeOfRawData)
-        if self.next_section_virtual_address and self.next_section_virtual_address > self.VirtualAddress:
-            size = min(size, self.next_section_virtual_address - self.VirtualAddress_adj)
-        return 0 <= rva - self.VirtualAddress_adj < size
+        return 0 <= rva - self.VirtualAddress_adj < self._mapped_size
 
     contains = contains_rva
 
@@ -335,9 +328,9 @@ class PE:
             for i in range(count)
         ]
         self._warnings = self.native.warnings
-        self.sections = [SectionStructure(section, table + 40*i, self._data, self)
-                         for i, section in enumerate(self.native.sections)]
-        self.sections.sort(key=lambda s: s.VirtualAddress)
+        sections = self.native.sections
+        self.sections = [SectionStructure(sections[item["index"]], item["offset"], self._data, self, item)
+                         for item in self.native.section_layouts]
         for previous, following in zip(self.sections, self.sections[1:]):
             vars(previous)["next_section_virtual_address"] = following.VirtualAddress
         self.header = self._data[:min((s.PointerToRawData for s in self.sections
@@ -477,13 +470,12 @@ class PE:
         alignment = self.OPTIONAL_HEADER.FileAlignment
         if alignment >= 512 and alignment & (alignment - 1):
             self._warn(f"FileAlignment {alignment:#x} is not a power of two")
-        return val & ~511
+        return NativePE.align_down(val, 512)
 
     def adjust_SectionAlignment(self, val, section_alignment, file_alignment):
         if section_alignment < 4096 and section_alignment != file_alignment:
             self._warn("SectionAlignment below a page should equal FileAlignment")
-        alignment = file_alignment if section_alignment < 4096 else section_alignment
-        return val - val % alignment if alignment else val
+        return NativePE.aligned_rva(val, section_alignment, file_alignment)
 
     def dword_align(self, offset, base):
         return ((offset + base + 3) & 0xfffffffc) - (base & 0xfffffffc)
@@ -508,22 +500,15 @@ class PE:
         return next((s for s in self.sections if s.contains_offset(offset)), None)
 
     def get_offset_from_rva(self, rva):
-        section = self.get_section_by_rva(rva)
-        if section:
-            return section.get_offset_from_rva(rva)
-        if 0 <= rva < len(self._data):
-            return rva
-        raise PEFormatError(f"Unmapped RVA {rva:#x}")
+        offset = self.native.mapped_offset(rva) if 0 <= rva < 1 << 64 else None
+        if offset is None:
+            raise PEFormatError(f"Unmapped RVA {rva:#x}")
+        return offset
 
     get_physical_by_rva = get_offset_from_rva
 
     def get_rva_from_offset(self, offset):
-        section = self.get_section_by_offset(offset)
-        if section:
-            return section.get_rva_from_offset(offset)
-        if not self.sections or offset < self.sections[0].VirtualAddress:
-            return offset
-        return None
+        return self.native.mapped_rva(offset) if 0 <= offset < 1 << 64 else None
 
     def get_data(self, rva=0, length=None):
         section = self.get_section_by_rva(rva)
@@ -917,6 +902,14 @@ class PE:
         return self.parse_image_base_relocation_list(rva, size)
 
     def _relocations(self):
+        directory = self.OPTIONAL_HEADER.DATA_DIRECTORY[5]
+        offset = self.get_offset_from_rva(directory.VirtualAddress)
+        # Preserve the loaded-image view when raw and adjusted layouts differ.
+        if offset != self.native.rva_to_offset(directory.VirtualAddress):
+            blocks, complete = self.native.read_relocation_blocks(offset, directory.Size)
+            if not complete:
+                self._warn("Incomplete mapped relocation range")
+            return self._native_blocks(blocks)
         return self._native_blocks((b["offset"], b["page_rva"], b["block_size"], b["types_offsets"])
                                    for b in self.native.relocations)
 

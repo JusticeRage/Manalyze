@@ -148,12 +148,8 @@ std::vector<std::uint32_t> PE::read_relocation_entries(std::uint64_t offset,
 shared_bytes PE::get_memory_mapped_image(std::uint32_t max_address) const
 {
     if (!_initialized || !_ioh) return nullptr;
-    auto sections = _sections;
-    std::stable_sort(sections.begin(), sections.end(), [](const auto& a, const auto& b) {
-        return a->get_virtual_address() < b->get_virtual_address();
-    });
     std::uint64_t header_size = 0;
-    for (const auto& section : sections) {
+    for (const auto& section : _sections) {
         const auto raw = section->get_pointer_to_raw_data();
         if (raw && (!header_size || raw < header_size)) header_size = raw;
     }
@@ -161,16 +157,12 @@ shared_bytes PE::get_memory_mapped_image(std::uint32_t max_address) const
     header_size = std::min<std::uint64_t>({header_size, _file_size, max_address});
     auto image = std::make_shared<Bytes>(static_cast<size_t>(header_size));
     if (header_size && !_locked_read_at(0, image->data(), image->size())) return nullptr;
-    const bool small = _ioh->SectionAlignment < 4096;
-    const auto alignment = small ? _ioh->FileAlignment : _ioh->SectionAlignment;
     // Bound repeated copies even when many sections alias the same bytes.
     std::uint64_t remaining = std::uint64_t(max_address) * 2;
-    for (const auto& section : sections) {
-        const auto va = section->get_virtual_address();
-        const auto raw = section->get_pointer_to_raw_data();
-        const auto size = section->get_size_of_raw_data();
-        const auto start = alignment ? va - va % alignment : va;
-        const auto offset = small && raw == va ? raw : raw & ~511u;
+    for (const auto& section : _layouts) {
+        const auto start = section.rva;
+        const auto offset = section.raw;
+        const auto size = section.raw_size;
         if (!size || start > max_address || size > max_address - start ||
             offset > _file_size || size > _file_size - offset) continue;
         if (size > remaining) return nullptr;

@@ -729,6 +729,23 @@ PYBIND11_MODULE(_manalyze, m)
 		.def_property_readonly("filesize", &mana::PE::get_filesize)
 		.def_property_readonly("architecture", &mana::PE::get_architecture)
 		.def_property_readonly("is_valid", &mana::PE::is_valid)
+		.def_property_readonly("section_layouts", [](const mana::PE& pe) {
+			py::list result;
+			for (const auto& s : pe.get_section_layouts()) {
+				py::dict item;
+				item["index"] = s.index;
+				item["offset"] = s.header_offset;
+				item["raw"] = s.raw;
+				item["rva"] = s.rva;
+				item["mapped_size"] = s.mapped_size;
+				result.append(item);
+			}
+			return result;
+		})
+		.def_static("align_down", &mana::PE::align_down)
+		.def_static("aligned_rva", &mana::PE::aligned_rva)
+		.def("mapped_offset", &mana::PE::mapped_offset)
+		.def("mapped_rva", &mana::PE::mapped_rva)
 		.def("rva_to_offset", &mana::PE::rva_to_offset)
 		.def("offset_to_rva", &mana::PE::offset_to_rva)
 		.def("get_section_by_rva", &mana::PE::get_section_by_rva)

@@ -148,6 +148,13 @@ typedef std::shared_ptr<const std::vector<pImportedLibrary> > shared_imports;
 typedef std::shared_ptr<const rich_header> shared_rich_header;
 typedef std::shared_ptr<std::string> pString;
 
+// Source order is preserved by index even when loaded addresses are out of order.
+struct section_layout {
+    std::uint64_t header_offset;
+    size_t index;
+    std::uint32_t raw, rva, raw_size, mapped_size;
+};
+
 class PE
 {
 
@@ -252,6 +259,16 @@ public:
 	*
 	*	@return	The corresponding offset in the file, or 0 if the RVA could not be translated.
 	*/
+	const std::vector<section_layout>& get_section_layouts() const { return _layouts; }
+	DECLSPEC std::optional<std::uint64_t> mapped_offset(std::uint64_t rva) const;
+	DECLSPEC std::optional<std::uint64_t> mapped_rva(std::uint64_t offset) const;
+	static std::uint32_t align_down(std::uint32_t value, std::uint32_t alignment) {
+		return alignment ? value - value % alignment : value;
+	}
+	static std::uint32_t aligned_rva(std::uint32_t value, std::uint32_t section, std::uint32_t file) {
+		return align_down(value, section < 4096 ? file : section);
+	}
+
 	DECLSPEC unsigned int rva_to_offset(std::uint64_t rva) const;
 	DECLSPEC unsigned int offset_to_rva(std::uint64_t offset) const;
 
@@ -615,6 +632,7 @@ private:
 	std::optional<image_optional_header>			_ioh;
 	std::vector<pcoff_symbol>						_coff_symbols;		// This debug information is parsed (crudely) but
 	std::vector<pString>							_coff_string_table;	// not displayed, because that's IDA's job.
+	std::vector<section_layout> _layouts;
 	std::vector<pSection>							_sections;
 	std::vector<pImportedLibrary>					_imports;
 	std::optional<image_export_directory>			_ied;

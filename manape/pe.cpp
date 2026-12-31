@@ -842,6 +842,29 @@ bool PE::_parse_section_table()
 		_sections.push_back(std::make_shared<Section>(sec, _file_handle, _file_size, _coff_string_table, _io_mutex));
 	}
 
+	if (_ioh) {
+		const auto table = std::uint64_t(_h_dos->e_lfanew) + sizeof(pe_header) + _h_pe->SizeOfOptionalHeader;
+		for (size_t i = 0; i < _sections.size(); ++i) {
+			const auto& section = _sections[i];
+			const auto va = section->get_virtual_address();
+			const auto ptr = section->get_pointer_to_raw_data();
+			const auto raw = _ioh->SectionAlignment < 4096 && ptr == va ? ptr : align_down(ptr, 512);
+			const auto size = section->get_size_of_raw_data();
+			auto extent = section->get_virtual_size();
+			if (raw <= _file_size && size <= _file_size - raw) extent = std::max(extent, size);
+			_layouts.push_back({table + i * sizeof(image_section_header), i, raw,
+				aligned_rva(va, _ioh->SectionAlignment, _ioh->FileAlignment), size, extent});
+		}
+		std::stable_sort(_layouts.begin(), _layouts.end(), [&](const auto& a, const auto& b) {
+			return _sections[a.index]->get_virtual_address() < _sections[b.index]->get_virtual_address();
+		});
+		for (size_t i = 1; i < _layouts.size(); ++i) {
+			auto& previous = _layouts[i-1];
+			const auto next = _sections[_layouts[i].index]->get_virtual_address();
+			if (next > _sections[previous.index]->get_virtual_address())
+				previous.mapped_size = std::min(previous.mapped_size, next - previous.rva);
+		}
+	}
 	return true;
 }
 
@@ -1044,6 +1067,28 @@ bool PE::_parse_debug()
 
 // ----------------------------------------------------------------------------
 
+// Loaded-image views follow adjusted section addresses. On-disk directory
+// readers below use the original RVAs and declared file alignment instead.
+std::optional<std::uint64_t> PE::mapped_offset(std::uint64_t rva) const
+{
+	for (const auto& section : _layouts) {
+		if (rva >= section.rva && rva - section.rva < section.mapped_size)
+			return rva - section.rva + section.raw;
+	}
+	if (rva < _file_size) return rva;
+	return std::nullopt;
+}
+
+std::optional<std::uint64_t> PE::mapped_rva(std::uint64_t offset) const
+{
+	for (const auto& section : _layouts) {
+		if (offset >= section.raw && offset - section.raw < section.raw_size)
+			return offset - section.raw + section.rva;
+	}
+	if (_layouts.empty() || offset < _sections[_layouts.front().index]->get_virtual_address()) return offset;
+	return std::nullopt;
+}
+
 unsigned int PE::rva_to_offset(std::uint64_t rva) const
 {
 	if (!_ioh) // Image Optional Header was not parsed.
@@ -1063,48 +1108,15 @@ unsigned int PE::rva_to_offset(std::uint64_t rva) const
 		return rva & 0xFFFFFFFF; // If the file is bigger than 4GB, this assumption may not be true.
 	}
 
-	// Find the corresponding section.
-	pSection section = pSection();
-	for (const auto& it : _sections)
-	{
-		if (is_address_in_section(rva, it))
-		{
-			section = it;
-			break;
-		}
-	}
-
-	if (section == nullptr)
-	{
-		// No section found. Maybe the VirsualSize is erroneous? Try with the RawSizeOfData.
-		for (const auto& it : _sections)
-		{
-			if (is_address_in_section(rva, it, true))
-			{
-				section = it;
-				break;
-			}
-		}
-
-		if (section == nullptr) {  // No section matches the RVA.
-			return 0;
-		}
-	}
-
-	// The sections have to be aligned on FileAlignment bytes.
-	// TODO: Move warning to a plugin?
-	if (section->get_pointer_to_raw_data() % _ioh->FileAlignment != 0)
-	{
+	const auto section = find_section(static_cast<unsigned int>(rva), _sections);
+	if (rva > UINT32_MAX || !section) return 0;
+	const auto raw = section->get_pointer_to_raw_data();
+	const auto aligned = align_down(raw, _ioh->FileAlignment);
+	if (raw != aligned) {
 		PRINT_WARNING << "The PE's sections are not aligned to its reported FileAlignment. "
-					  << "It was almost certainly crafted manually."
-					  << DEBUG_INFO_INSIDEPE << std::endl;
-		int new_raw_pointer = (section->get_pointer_to_raw_data() / _ioh->FileAlignment) * _ioh->FileAlignment;
-		return (rva - section->get_virtual_address() + new_raw_pointer) & 0xFFFFFFFF;
+					  << "It was almost certainly crafted manually." << DEBUG_INFO_INSIDEPE << std::endl;
 	}
-
-	// Assume that the offset in the file can be stored inside an unsigned integer.
-	// PEs whose size is bigger than 4 Go may not be parsed properly.
-	return (rva - section->get_virtual_address() + section->get_pointer_to_raw_data()) & 0xFFFFFFFF;
+	return static_cast<unsigned int>(rva - section->get_virtual_address() + aligned);
 }
 
 // ----------------------------------------------------------------------------
@@ -1129,11 +1141,7 @@ unsigned int PE::offset_to_rva(std::uint64_t offset) const
 	{
 		std::uint32_t raw_ptr = section->get_pointer_to_raw_data();
 		std::uint32_t raw_size = section->get_size_of_raw_data();
-		std::uint32_t aligned_ptr = raw_ptr;
-
-		if (raw_ptr % _ioh->FileAlignment != 0) {
-			aligned_ptr = (raw_ptr / _ioh->FileAlignment) * _ioh->FileAlignment;
-		}
+		const auto aligned_ptr = align_down(raw_ptr, _ioh->FileAlignment);
 
 		if (offset >= aligned_ptr && offset < static_cast<std::uint64_t>(aligned_ptr) + raw_size)
 		{
