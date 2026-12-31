@@ -295,7 +295,10 @@ def test_multiple_delay_descriptors():
     data[pos:pos+96] = data[start:start+32] * 2 + bytes(32)
     struct.pack_into("<I", data, pos+36, pe.get_rva_from_offset(pos+96))
     data[pos+96:pos+107] = b"second.dll\0"
-    first, second = pefile.PE(data=data).DIRECTORY_ENTRY_DELAY_IMPORT
+    parsed = pefile.PE(data=data)
+    assert parsed.native.delay_load_tables[1]["name_str"] == "second.dll"
+    assert parsed.native.delay_load_tables[1]["offset"] == pos + 32
+    first, second = parsed.DIRECTORY_ENTRY_DELAY_IMPORT
     assert first.dll != second.dll == b"second.dll"
     assert [i.name for i in first.imports] == [i.name for i in second.imports]
 

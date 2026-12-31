@@ -351,6 +351,7 @@ py::dict to_dict(const mana::image_load_config_directory& c)
 py::dict to_dict(const mana::delay_load_directory_table& dldt)
 {
 	py::dict d;
+	d["offset"] = dldt.FileOffset;
 	d["attributes"] = dldt.Attributes;
 	d["name"] = dldt.Name;
 	d["module_handle"] = dldt.ModuleHandle;
@@ -518,6 +519,10 @@ PYBIND11_MODULE(_manalyze, m)
 		.value("X64", mana::PE::PE_ARCHITECTURE::x64);
 
 	py::class_<mana::import_lookup_table, mana::pimport_lookup_table>(m, "ImportEntry")
+		.def_readonly("thunk_offset", &mana::import_lookup_table::ThunkOffset)
+		.def_readonly("thunk_rva", &mana::import_lookup_table::ThunkRva)
+		.def_readonly("iat_offset", &mana::import_lookup_table::IatOffset)
+		.def_readonly("bound_address", &mana::import_lookup_table::BoundAddress)
 		.def_readonly("address_of_data", &mana::import_lookup_table::AddressOfData)
 		.def_readonly("hint", &mana::import_lookup_table::Hint)
 		.def_readonly("name", &mana::import_lookup_table::Name);
@@ -815,6 +820,11 @@ PYBIND11_MODULE(_manalyze, m)
 				return py::none();
 			}
 			return to_dict(*cfg);
+		})
+		.def_property_readonly("delay_load_tables", [](const mana::PE& pe) {
+			py::list tables;
+			for (const auto& table : pe.get_delay_load_tables()) tables.append(to_dict(table));
+			return tables;
 		})
 		.def_property_readonly("delay_load_table", [](const mana::PE& pe) -> py::object {
 			auto table = pe.get_delay_load_table();

@@ -150,7 +150,7 @@ struct ParsedImportLibrary
 struct ImportParseResult
 {
 	std::vector<ParsedImportLibrary> libraries;
-	std::optional<delay_load_directory_table> delay_directory;
+	std::vector<delay_load_directory_table> delay_directories;
 	bool exhausted = false;
 };
 

@@ -217,8 +217,8 @@ The two interfaces expose different conventions where scripts depend on them.
 * ``get_imphash()`` excludes delay imports. ``manalyze.hash.hash_imports()``
   includes them. Ordinal resolution uses Manalyze's tables. A resolved
   ordinal keeps both its number and its name. For unknown DLLs the name
-  stays unset. The compatibility view walks multiple delay descriptors,
-  while ManaPE's native delay import parser exposes the first descriptor.
+  stays unset. ManaPE walks all delay descriptors and normalizes legacy x86 VAs.
+  Each native import carries its thunk RVA, file offset and bound IAT metadata.
 * Named exports follow the name pointer table, including aliases. Unnamed
   exports follow in ordinal order. Empty address slots are skipped.
   A missing DLL name leaves the exported symbols available.
@@ -393,7 +393,8 @@ Optional fields (dict or ``None``):
 
 - ``tls``: TLS directory.
 - ``load_config``: load config directory.
-- ``delay_load_table``: delay-load table.
+- ``delay_load_tables`` contains all delay descriptors with their file offsets.
+- ``delay_load_table`` returns the first descriptor.
 - ``rich_header``: Rich header info.
 
 ``tls`` keys:

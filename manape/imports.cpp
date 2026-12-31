@@ -105,32 +105,53 @@ bool PE::_parse_imports()
 			break;
 		}
 	};
-	const auto parsed = detail::parse_imports(image,
+	auto parsed = detail::parse_imports(image,
 		_ioh->directories[IMAGE_DIRECTORY_ENTRY_IMPORT],
 		_ioh->directories[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT],
 		get_architecture() != PE::x86, limits, diagnostics);
 
+	const std::uint64_t width = get_architecture() == PE::x86 ? 4 : 8;
+	size_t delay_index = 0;
 	for (const auto& parsed_library : parsed.libraries) {
 		if (!parsed_library.name_materialized) continue;
 		pImportedLibrary library;
+		std::uint64_t table, iat;
 		if (parsed_library.delay_loaded) {
+			const auto& delay = parsed.delay_directories.at(delay_index++);
+			iat = delay.DelayImportAddressTable;
+			table = delay.DelayImportNameTable;
 			library = pImportedLibrary(new ImportedLibrary(parsed_library.name));
 		} else {
 			if (!parsed_library.descriptor) continue;
 			auto iid = std::make_shared<image_import_descriptor>(
 				*parsed_library.descriptor);
+			iat = iid->FirstThunk;
+			table = iid->OriginalFirstThunk;
 			library = pImportedLibrary(new ImportedLibrary(parsed_library.name,
 				iid));
 		}
+		if (!table) table = iat;
+		std::uint64_t delta = 0;
 		for (const auto& parsed_function : parsed_library.functions) {
-			library->add_import(std::make_shared<import_lookup_table>(
-				parsed_function));
+			auto function = std::make_shared<import_lookup_table>(parsed_function);
+			function->ThunkRva = static_cast<std::uint32_t>(table + delta);
+			const auto thunk = detail::resolve_mapped_span(image, table + delta);
+			if (thunk) function->ThunkOffset = thunk->file_offset;
+			if (iat && iat != table) {
+				const auto bound = detail::resolve_mapped_span(image, iat + delta);
+				std::uint64_t value = 0;
+				if (bound && bound->backing == detail::SpanBacking::initialized && bound->size >= width &&
+					image.read_at(bound->file_offset, &value, width) && value && value != function->AddressOfData) {
+					function->IatOffset = bound->file_offset;
+					function->BoundAddress = value;
+				}
+			}
+			library->add_import(function);
+			delta += width;
 		}
 		_imports.push_back(library);
 	}
-	if (parsed.delay_directory) {
-		_delay_load_directory_table = *parsed.delay_directory;
-	}
+	_delay_tables = std::move(parsed.delay_directories);
 
 	return true;
 }

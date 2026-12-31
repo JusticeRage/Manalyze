@@ -186,15 +186,6 @@ DecodeStatus decode_function_name(const ImageView& image,
 	return DecodeStatus::success;
 }
 
-bool read_mapped_value(const ImageView& image, std::uint64_t rva,
-	void* destination, std::size_t size)
-{
-	const auto span = resolve_mapped_span(image, rva);
-	return span && span->backing == SpanBacking::initialized &&
-		span->size >= size && image.read_at &&
-		image.read_at(span->file_offset, destination, size);
-}
-
 bool materialize_import(std::uint64_t raw, std::uint64_t ordinal_mask,
 	const ImageView& image, ParsedImportLibrary& library,
 	std::unordered_set<ImportIdentity, ImportIdentityHash>& identities,
@@ -255,7 +246,7 @@ bool materialize_import(std::uint64_t raw, std::uint64_t ordinal_mask,
 
 bool traverse_import_table(const ImageView& image, std::uint64_t table_rva,
 	bool pe32_plus, ParsedImportLibrary& library, ImportParseContext& context,
-	const DiagnosticSink& diagnostics)
+	const DiagnosticSink& diagnostics, bool legacy = false)
 {
 	const std::size_t slot_size = pe32_plus ? sizeof(std::uint64_t) :
 		sizeof(std::uint32_t);
@@ -267,13 +258,18 @@ bool traverse_import_table(const ImageView& image, std::uint64_t table_rva,
 		return false;
 	}
 
+	auto normalize = [&](std::uint64_t raw) {
+		if (legacy && !(raw & ordinal_mask) && raw >= image.image_base &&
+			raw - image.image_base < image.size_of_image) return raw - image.image_base;
+		return raw;
+	};
 	const ThunkCacheKey key{table_rva, slot_size};
 	std::unordered_set<ImportIdentity, ImportIdentityHash> identities;
 	const auto cached = context.successful_thunks.find(key);
 	if (cached != context.successful_thunks.end()) {
 		if (context.metrics) ++context.metrics->thunk_cache_hits;
 		for (const auto raw : cached->second) {
-			if (!materialize_import(raw, ordinal_mask, image, library,
+			if (!materialize_import(normalize(raw), ordinal_mask, image, library,
 				identities, context, diagnostics)) {
 				return false;
 			}
@@ -316,7 +312,7 @@ bool traverse_import_table(const ImageView& image, std::uint64_t table_rva,
 			}
 			return true;
 		}
-		if (!materialize_import(raw, ordinal_mask, image, library, identities,
+		if (!materialize_import(normalize(raw), ordinal_mask, image, library, identities,
 			context, diagnostics)) {
 			return false;
 		}
@@ -366,21 +362,43 @@ void parse_delay_import(const ImageView& image,
 {
 	if (context.exhausted || directory.VirtualAddress == 0) return;
 
-	delay_load_directory_table delay{};
-	constexpr std::size_t record_size = 8 * sizeof(std::uint32_t);
-	if (!read_mapped_value(image, directory.VirtualAddress, &delay,
-		record_size)) {
+	constexpr std::size_t record_size = 32;
+	const auto root = resolve_mapped_span(image, directory.VirtualAddress);
+	if (!root || root->backing != SpanBacking::initialized || !image.read_at) {
+		emit_diagnostic(diagnostics, ParserDiagnostic::import_malformed);
 		return;
 	}
-	if (!materialize_library_name(image, delay.Name, false, true,
-		std::nullopt, result, context, diagnostics)) {
-		return;
+	const auto extent = std::min<std::uint64_t>(root->size, directory.Size ? directory.Size : record_size);
+	for (std::uint64_t pos = 0; pos + record_size <= extent && !context.exhausted; pos += record_size) {
+		delay_load_directory_table delay{};
+		delay.FileOffset = root->file_offset + pos;
+		if (!image.read_at(delay.FileOffset, &delay, record_size)) {
+			emit_diagnostic(diagnostics, ParserDiagnostic::import_malformed);
+			break;
+		}
+		if (!(delay.Name | delay.Attributes | delay.ModuleHandle | delay.DelayImportAddressTable |
+			delay.DelayImportNameTable | delay.BoundDelayImportTable | delay.UnloadDelayImportTable |
+			delay.TimeStamp)) break;
+		if (pos / record_size >= 4096) {
+			exhaust_imports(context, diagnostics);
+			break;
+		}
+		const bool legacy = !pe32_plus && !delay.Attributes;
+		if (legacy) {
+			for (auto field : {&delay.Name, &delay.ModuleHandle, &delay.DelayImportAddressTable,
+				&delay.DelayImportNameTable, &delay.BoundDelayImportTable, &delay.UnloadDelayImportTable}) {
+				if (*field >= image.image_base && *field - image.image_base < image.size_of_image)
+					*field -= static_cast<std::uint32_t>(image.image_base);
+			}
+		}
+		if (!delay.Name || !materialize_library_name(image, delay.Name, false, true,
+			std::nullopt, result, context, diagnostics)) continue;
+		delay.NameStr = result.libraries.back().name;
+		result.delay_directories.push_back(delay);
+		const auto table = delay.DelayImportNameTable ? delay.DelayImportNameTable : delay.DelayImportAddressTable;
+		if (table) traverse_import_table(image, table, pe32_plus,
+			result.libraries.back(), context, diagnostics, legacy);
 	}
-
-	delay.NameStr = result.libraries.back().name;
-	result.delay_directory = delay;
-	traverse_import_table(image, delay.DelayImportNameTable, pe32_plus,
-		result.libraries.back(), context, diagnostics);
 }
 
 } // namespace

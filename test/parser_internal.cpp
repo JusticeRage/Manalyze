@@ -1573,28 +1573,45 @@ BOOST_AUTO_TEST_CASE(import_function_limit_compact_boundaries)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(delay_import_reads_only_first_rva_record)
+BOOST_AUTO_TEST_CASE(delay_import_reads_all_complete_records)
 {
 	for (const std::uint32_t attributes : {0U, 1U}) {
 		auto image = make_standard_delay_image(attributes, true);
 		std::vector<mana::detail::ParserDiagnostic> diagnostics;
 
 		const auto result = parse_standard_and_delay(image.view(),
-			{1, 3, 30, 10, 9}, diagnostics);
+			{1, 5, 30, 15, 15}, diagnostics);
 
-		BOOST_REQUIRE_EQUAL(result.libraries.size(), 2);
+		BOOST_REQUIRE_EQUAL(result.libraries.size(), 3);
 		BOOST_CHECK_EQUAL(result.libraries[0].name, "A.dll");
 		BOOST_CHECK_EQUAL(result.libraries[1].name, "B.dll");
-		BOOST_REQUIRE(result.delay_directory);
-		BOOST_CHECK_EQUAL(result.delay_directory->Attributes, attributes);
-		BOOST_CHECK_EQUAL(result.delay_directory->Name, 0x1100);
-		BOOST_CHECK_EQUAL(result.delay_directory->DelayImportNameTable, 0x2100);
-		BOOST_CHECK_EQUAL(result.delay_directory->NameStr, "B.dll");
+		BOOST_REQUIRE_EQUAL(result.delay_directories.size(), 2);
+		BOOST_CHECK_EQUAL(result.delay_directories[1].FileOffset, 0x80);
+		BOOST_CHECK_EQUAL(result.libraries[2].functions.size(), 2);
+		BOOST_CHECK_EQUAL(result.delay_directories.front().Attributes, attributes);
+		BOOST_CHECK_EQUAL(result.delay_directories.front().Name, 0x1100);
+		BOOST_CHECK_EQUAL(result.delay_directories.front().DelayImportNameTable, 0x2100);
+		BOOST_CHECK_EQUAL(result.delay_directories.front().NameStr, "B.dll");
 		BOOST_REQUIRE_EQUAL(result.libraries[1].functions.size(), 2);
 		BOOST_CHECK_EQUAL(result.libraries[1].functions[0].Name, "Two");
 		BOOST_CHECK_EQUAL(result.libraries[1].functions[1].Name, "Tri");
 		BOOST_CHECK(diagnostics.empty());
 	}
+}
+
+BOOST_AUTO_TEST_CASE(normalize_legacy_delay_descriptor_and_name_pointers)
+{
+	auto image = make_standard_delay_image(0);
+	image.image(0x400000, 0x8000, 1);
+	put_delay_descriptor(image, 0x60, 0, 0x401100, 0x402100);
+	image.put32(0x210, 0x403100);
+	image.put32(0x214, 0x80000007);
+	std::vector<mana::detail::ParserDiagnostic> diagnostics;
+	auto result = parse_standard_and_delay(image.view(), {1, 3, 30, 10, 9}, diagnostics);
+	BOOST_REQUIRE_EQUAL(result.libraries.size(), 2);
+	BOOST_REQUIRE_EQUAL(result.libraries.back().functions.size(), 2);
+	BOOST_CHECK_EQUAL(result.libraries.back().functions[0].Name, "Two");
+	BOOST_CHECK_EQUAL(result.libraries.back().functions[1].AddressOfData, 0x80000007);
 }
 
 BOOST_AUTO_TEST_CASE(delay_import_uses_shared_budgets_but_not_descriptors)
@@ -1606,7 +1623,7 @@ BOOST_AUTO_TEST_CASE(delay_import_uses_shared_budgets_but_not_descriptors)
 
 	BOOST_CHECK(!exact.exhausted);
 	BOOST_REQUIRE_EQUAL(exact.libraries.size(), 2);
-	BOOST_REQUIRE(exact.delay_directory);
+	BOOST_REQUIRE(!exact.delay_directories.empty());
 	BOOST_CHECK_EQUAL(exact.libraries[0].functions.size(), 1);
 	BOOST_CHECK_EQUAL(exact.libraries[1].functions.size(), 2);
 	BOOST_CHECK(diagnostics.empty());
@@ -1616,7 +1633,7 @@ BOOST_AUTO_TEST_CASE(delay_import_uses_shared_budgets_but_not_descriptors)
 		{1, 3, 30, 9, 9}, diagnostics);
 	BOOST_CHECK(short_dll.exhausted);
 	BOOST_REQUIRE_EQUAL(short_dll.libraries.size(), 1);
-	BOOST_CHECK(!short_dll.delay_directory);
+	BOOST_CHECK(short_dll.delay_directories.empty());
 	BOOST_REQUIRE_EQUAL(diagnostics.size(), 1);
 	BOOST_CHECK(diagnostics[0] ==
 		mana::detail::ParserDiagnostic::import_budget_exhausted);
@@ -1662,8 +1679,8 @@ BOOST_AUTO_TEST_CASE(delay_import_exhaustion_preserves_library_and_functions)
 
 		BOOST_CHECK(result.exhausted);
 		BOOST_REQUIRE_EQUAL(result.libraries.size(), 2);
-		BOOST_REQUIRE(result.delay_directory);
-		BOOST_CHECK_EQUAL(result.delay_directory->NameStr, "B.dll");
+		BOOST_REQUIRE(!result.delay_directories.empty());
+		BOOST_CHECK_EQUAL(result.delay_directories.front().NameStr, "B.dll");
 		BOOST_REQUIRE_EQUAL(result.libraries[1].functions.size(), 1);
 		BOOST_CHECK_EQUAL(result.libraries[1].functions[0].Name, "Two");
 		BOOST_REQUIRE_EQUAL(diagnostics.size(), 1);
@@ -1681,7 +1698,7 @@ BOOST_AUTO_TEST_CASE(delay_import_is_suppressed_after_standard_exhaustion)
 		{0, 3, 30, 10, 9}, diagnostics);
 
 	BOOST_CHECK(result.exhausted);
-	BOOST_CHECK(!result.delay_directory);
+	BOOST_CHECK(result.delay_directories.empty());
 	BOOST_CHECK(std::none_of(result.libraries.begin(), result.libraries.end(),
 		[](const mana::detail::ParsedImportLibrary& library) {
 			return library.delay_loaded;

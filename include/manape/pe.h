@@ -263,9 +263,10 @@ public:
 		return (_initialized && _config) ? std::make_shared<image_load_config_directory>(*_config) : shared_config();
 	}
 
+	const std::vector<delay_load_directory_table>& get_delay_load_tables() const { return _delay_tables; }
 	DECLSPEC shared_dldt get_delay_load_table() const {
-		return (_initialized && _delay_load_directory_table) ?
-			std::make_shared<delay_load_directory_table>(*_delay_load_directory_table) : shared_dldt();
+		return _delay_tables.empty() ? nullptr :
+			std::make_shared<delay_load_directory_table>(_delay_tables.front());
 	}
 
 	DECLSPEC shared_certificates get_certificates() const {
@@ -573,7 +574,7 @@ private:
 	std::vector<pimage_base_relocation>				_relocations;		// Not displayed either, because of how big it is.
 	std::optional<image_tls_directory>			_tls;
 	std::optional<image_load_config_directory>	_config;
-	std::optional<delay_load_directory_table>		_delay_load_directory_table;
+	std::vector<delay_load_directory_table> _delay_tables;
 	std::vector<pwin_certificate>					_certificates;
 	std::optional<rich_header>                   _rich_header;
     std::vector<std::string> _warnings;

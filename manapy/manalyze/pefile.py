@@ -641,9 +641,29 @@ class PE:
                     vars(entry)["name"] = symbol.encode()
         return _View(dll=dll, struct=desc, imports=entries)
 
+    def _import_entries(self, lib, first):
+        width = 8 if self._wide else 4
+        entries = []
+        for i, entry in enumerate(lib.imports):
+            ordinal = entry.address_of_data & 0xFFFF if not entry.name else None
+            raw = self._thunk(entry.thunk_offset)
+            vars(raw).update(AddressOfData=entry.address_of_data)
+            iat = self._thunk(entry.iat_offset) if entry.bound_address else None
+            name_rva = entry.address_of_data if ordinal is None else None
+            entries.append(_View(
+                struct_table=raw, struct_iat=iat, bound=entry.bound_address or None,
+                thunk_rva=entry.thunk_rva, thunk_offset=entry.thunk_offset,
+                ordinal_offset=entry.thunk_offset, name_offset=self.get_offset_from_rva(name_rva) + 2 if name_rva else None,
+                name=entry.name.encode() if entry.name else None,
+                ordinal=ordinal, import_by_ordinal=ordinal is not None,
+                hint=None if ordinal is not None else entry.hint,
+                address=self.OPTIONAL_HEADER.ImageBase + first + width*i,
+                hint_name_table_rva=name_rva,
+            ))
+        return entries
+
     def _imports(self, dllnames_only=False):
         libraries = []
-        width = 8 if self._wide else 4
         layout = "I:OriginalFirstThunk|Characteristics I:TimeDateStamp I:ForwarderChain I:Name I:FirstThunk"
         pos = self._directory_offset(1)
         for lib in self.native.imports:
@@ -651,59 +671,23 @@ class PE:
                 continue
             desc = Structure("IMAGE_IMPORT_DESCRIPTOR", pos, layout, self._data)
             pos += desc.sizeof()
-            first = desc.FirstThunk
-            table = desc.OriginalFirstThunk or first
-            entries = []
-            for i, entry in enumerate([] if dllnames_only else lib.imports):
-                ordinal = entry.address_of_data & 0xFFFF if not entry.name else None
-                thunk = table + width*i
-                off = self.get_offset_from_rva(thunk)
-                raw = self._thunk(off)
-                iat = self._iat_entry(first, i, raw.AddressOfData)
-                name_rva = entry.address_of_data if ordinal is None else None
-                entries.append(_View(
-                    struct_table=raw, struct_iat=iat, bound=iat.AddressOfData if iat else None,
-                    thunk_rva=thunk, thunk_offset=off,
-                    ordinal_offset=off, name_offset=self.get_offset_from_rva(name_rva) + 2 if name_rva else None,
-                    name=entry.name.encode() if entry.name else None,
-                    ordinal=ordinal, import_by_ordinal=ordinal is not None,
-                    hint=None if ordinal is not None else entry.hint,
-                    address=self.OPTIONAL_HEADER.ImageBase + first + width*i,
-                    hint_name_table_rva=name_rva,
-                ))
+            entries = [] if dllnames_only else self._import_entries(lib, desc.FirstThunk)
             if dllnames_only or entries:
                 libraries.append(self._library(lib.name.encode(), desc, entries))
         return libraries
 
     def _delay_imports(self):
-        # ManaPE exposes the first delay descriptor. The pefile view needs every DLL.
-        directory = self.OPTIONAL_HEADER.DATA_DIRECTORY[13]
-        start = self._directory_offset(13)
-        layout = "I:grAttrs I:szName I:phmod I:pIAT I:pINT I:pBoundIAT I:pUnloadIAT I:dwTimeStamp"
-        width = 8 if self._wide else 4
         libraries = []
-        remaining = 65536
-        extent = min(len(self._data) - start, directory.Size or 32, 4096*32)
-        for offset in range(start, start + extent - 31, 32):
-            desc = Structure("IMAGE_DELAY_IMPORT_DESCRIPTOR", offset, layout, self._data)
-            if desc.all_zeroes():
-                break
-            if remaining <= 0:
-                self._warn("Delay import view limit reached")
-                break
-            legacy = not desc.grAttrs and self.FILE_HEADER.Machine == 0x14c
-            if legacy:
-                for key in ("szName", "phmod", "pIAT", "pINT", "pBoundIAT", "pUnloadIAT"):
-                    vars(desc)[key] = self.normalize_import_va(getattr(desc, key))
-            try:
-                dll = self.get_string_at_rva(desc.szName, 512)
-                entries = self.parse_imports(desc.pINT, desc.pIAT, None, remaining*width, legacy)
-            except PEFormatError as exc:
-                self._warn(f"Invalid delay import: {exc}")
-                break
-            remaining -= len(entries)
-            if dll and entries:
-                libraries.append(self._library(dll, desc, entries))
+        delayed = (lib for lib in self.native.imports if lib.type == ImportLoadType.DELAY_LOADED)
+        for lib, item in zip(delayed, self.native.delay_load_tables):
+            desc = Structure._record("IMAGE_DELAY_IMPORT_DESCRIPTOR", item["offset"], 32, {
+                "grAttrs": (0, item["attributes"]), "szName": (4, item["name"]),
+                "phmod": (8, item["module_handle"]), "pIAT": (12, item["delay_import_address_table"]),
+                "pINT": (16, item["delay_import_name_table"]), "pBoundIAT": (20, item["bound_delay_import_table"]),
+                "pUnloadIAT": (24, item["unload_delay_import_table"]), "dwTimeStamp": (28, item["time_stamp"])})
+            entries = self._import_entries(lib, desc.pIAT)
+            if entries:
+                libraries.append(self._library(lib.name.encode(), desc, entries))
         return libraries
 
     def _exports(self, forwarded_only=False):

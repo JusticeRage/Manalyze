@@ -442,7 +442,7 @@ BOOST_AUTO_TEST_CASE(import_name_objects_do_not_share_mutable_state)
 		second_functions->front()->Name);
 }
 
-BOOST_AUTO_TEST_CASE(delay_import_attributes_remain_rva_and_second_is_ignored)
+BOOST_AUTO_TEST_CASE(delay_import_enumerates_both_descriptors)
 {
 	for (const std::uint32_t attributes : {0U, 1U}) {
 		const auto bytes = make_delay_import_pe(attributes, true);
@@ -460,8 +460,8 @@ BOOST_AUTO_TEST_CASE(delay_import_attributes_remain_rva_and_second_is_ignored)
 			[](const mana::pImportedLibrary& library) {
 				return library->get_type() ==
 					mana::ImportedLibrary::DELAY_LOADED;
-			}), 1);
-		check_valid_delay_import(*pe);
+			}), 2);
+		BOOST_CHECK_EQUAL(pe->get_delay_load_tables().size(), 2);
 	}
 }
 

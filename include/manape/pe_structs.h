@@ -145,6 +145,8 @@ typedef struct import_lookup_table_t
 	std::uint64_t	AddressOfData;
 	std::uint16_t	Hint;
 	std::string		Name;
+	std::uint64_t ThunkOffset = 0, IatOffset = 0, BoundAddress = 0;
+	std::uint32_t ThunkRva = 0;
 } import_lookup_table;
 typedef std::shared_ptr<import_lookup_table> pimport_lookup_table;
 
@@ -491,6 +493,7 @@ typedef struct delay_load_directory_table_t
     std::uint32_t UnloadDelayImportTable;
     std::uint32_t TimeStamp;
 	std::string		NameStr; // Non-standard!
+	std::uint64_t FileOffset = 0;
 } delay_load_directory_table;
 
 // ----------------------------------------------------------------------------
