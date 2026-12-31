@@ -241,7 +241,7 @@ public:
             }
 
             // Check the section's entropy
-            if ((*it)->get_size_of_raw_data() == 0) { // TODO: Report this in a "structure" plugin?
+            if ((*it)->get_size_of_raw_data() == 0) {
                 continue;
             }
 

@@ -28,6 +28,7 @@ If you have managed to :doc:`obtain <obtaining-manalyze>` and :doc:`configure <i
       - peid: Returns the PEiD signature of the binary.
       - strings: Looks for suspicious strings (anti-VM, process names...).
       - findcrypt: Detects embedded cryptographic constants.
+      - structure: Reports inconsistent PE layouts and incomplete directory parsing.
       - packer: Tries to structurally detect packer presence.
       - imports: Looks for suspicious imports.
       - resources: Analyzes the program's resources.
@@ -89,6 +90,18 @@ The following plugins are available:
 * **compilers**: Applies PEiD signatures to try to detect the compiler which generated the input file.
 * **strings**: Looks for suspicious strings and patterns inside the binary (i.e. references to ``cmd.exe``, anti-VM opcodes, etc.).
 * **findcrypt**: Detects cryptographic capabilities in a binary by looking at imports and searching for constants used in well-known algorithms.
+* **structure** checks header alignment, overlapping sections, entry point mappings,
+  directory ranges, certificate placement and incomplete parsing. Run
+  ``manalyze -p structure sample.exe`` or call ``pe.analyze("structure")`` in manapy.
+  Section numbers start at one. Directory indices start at zero. The report
+  distinguishes file offsets from RVAs and lists up to 16 findings per category.
+  An empty result means none of these checks found an inconsistency.
+
+  Individual findings are informational. A suspicious verdict requires an entry
+  point that maps to different file offsets in overlapping sections or falls in
+  the zero-filled part of a writable, executable section. A section with no raw
+  data is normal for uninitialized storage. A partially parsed directory means
+  that analysis of its contents may be incomplete.
 * **packer**: Applies PEiD signatures to try to detect if the file was packed. Warnings will also be raised based on unusual section names and a low number of imports (which can be set in the configuration file to better suit your needs).
 * **imports**: Guesses a PE file's capabilities through its imported functions.
 * **resources**: Analyzes a program's resources to see if it contains encrypted files and/or suspicious filetypes. This plugin also contains a couple of heuristic methods to determine if a file might be a `dropper <https://en.wikipedia.org/wiki/Dropper_%28malware%29>`_.

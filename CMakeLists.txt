@@ -175,7 +175,8 @@ add_library(manalyze_engine OBJECT
     src/analysis.cpp src/config_parser.cpp src/output_formatter.cpp src/dump.cpp src/import_hash.cpp
     src/plugin_framework/dynamic_library.cpp src/plugin_framework/plugin_manager.cpp
     plugins/plugins_yara.cpp plugins/plugin_packer_detection.cpp plugins/plugin_imports.cpp
-    plugins/plugin_resources.cpp plugins/plugin_mitigation.cpp plugins/plugin_overlay.cpp)
+    plugins/plugin_resources.cpp plugins/plugin_mitigation.cpp plugins/plugin_overlay.cpp
+    plugins/plugin_structure.cpp)
 set_target_properties(manalyze_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(manalyze src/main.cpp src/cli.cpp)
 target_link_libraries(manalyze manalyze_engine)
