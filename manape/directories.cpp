@@ -16,6 +16,7 @@
 */
 
 #include "manape/pe.h"
+#include <algorithm>
 #include <map>
 #include <cstring>
 
@@ -117,6 +118,42 @@ bool decode_fixups(const Bytes& data, std::uint64_t base, size_t pos, dynamic_re
 struct Region {
     std::uint64_t offset = 0, size = 0;
 };
+}
+
+shared_bytes PE::get_memory_mapped_image(std::uint32_t max_address) const
+{
+    if (!_initialized || !_ioh) return nullptr;
+    auto sections = _sections;
+    std::stable_sort(sections.begin(), sections.end(), [](const auto& a, const auto& b) {
+        return a->get_virtual_address() < b->get_virtual_address();
+    });
+    std::uint64_t header_size = 0;
+    for (const auto& section : sections) {
+        const auto raw = section->get_pointer_to_raw_data();
+        if (raw && (!header_size || raw < header_size)) header_size = raw;
+    }
+    if (!header_size) header_size = _ioh->SizeOfHeaders;
+    header_size = std::min<std::uint64_t>({header_size, _file_size, max_address});
+    auto image = std::make_shared<Bytes>(static_cast<size_t>(header_size));
+    if (header_size && !_locked_read_at(0, image->data(), image->size())) return nullptr;
+    const bool small = _ioh->SectionAlignment < 4096;
+    const auto alignment = small ? _ioh->FileAlignment : _ioh->SectionAlignment;
+    // Bound repeated copies even when many sections alias the same bytes.
+    std::uint64_t remaining = std::uint64_t(max_address) * 2;
+    for (const auto& section : sections) {
+        const auto va = section->get_virtual_address();
+        const auto raw = section->get_pointer_to_raw_data();
+        const auto size = section->get_size_of_raw_data();
+        const auto start = alignment ? va - va % alignment : va;
+        const auto offset = small && raw == va ? raw : raw & ~511u;
+        if (!size || start > max_address || size > max_address - start ||
+            offset > _file_size || size > _file_size - offset) continue;
+        if (size > remaining) return nullptr;
+        remaining -= size;
+        if (start + size > image->size()) image->resize(start + size);
+        if (!_locked_read_at(offset, image->data() + start, size)) return nullptr;
+    }
+    return image;
 }
 
 void PE::_parse_extended_directories()

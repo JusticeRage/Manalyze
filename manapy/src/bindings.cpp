@@ -742,6 +742,11 @@ PYBIND11_MODULE(_manalyze, m)
 			}
 			return bytes_from_shared(data);
 		}, py::arg("offset"), py::arg("size"))
+		.def("get_memory_mapped_image", [](const mana::PE& pe, std::uint32_t limit) {
+			auto bytes = pe.get_memory_mapped_image(limit);
+			if (!bytes) throw py::value_error("Cannot build bounded mapped image");
+			return bytes_from_shared(bytes);
+		}, py::arg("max_virtual_address") = 0x10000000)
 		.def("raw_bytes", [](const mana::PE& pe, size_t size) { return bytes_from_shared(pe.get_raw_bytes(size)); },
 		     py::arg("size") = static_cast<size_t>(INT_MAX))
 		.def("overlay_bytes", [](const mana::PE& pe, size_t size) -> py::object {

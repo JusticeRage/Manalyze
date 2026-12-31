@@ -385,6 +385,8 @@ def test_mapped_image_uses_adjusted_virtual_address():
     struct.pack_into("<I", data, last.get_field_absolute_offset("VirtualAddress"), last.VirtualAddress + 128)
     parsed = pefile.PE(data=data, fast_load=True)
     mapped = parsed.get_memory_mapped_image()
+    assert mapped == parsed.native.get_memory_mapped_image()
+    assert len(parsed.get_memory_mapped_image(128)) == 128
     assert len(mapped) == last.VirtualAddress + last.SizeOfRawData
     assert mapped[last.VirtualAddress:] == last.get_data()
 

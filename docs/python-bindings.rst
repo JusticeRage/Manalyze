@@ -359,10 +359,14 @@ Collections:
 - ``warnings`` lists parser diagnostics for this PE.
 - ``exceptions`` contains x64 runtime functions with ``begin_address``,
   ``end_address``, ``unwind_data`` and optional ``unwind_info`` containing
-  the header, raw code slots and any exception handler or chained function.
+  the header, raw slots, decoded ``codes`` and any handler or chained function.
+  Each code contains its slot index, opcode, operand, prolog offset,
+  extra slot count, extended value and first-epilog flag.
 - ``bound_imports`` contains descriptors with byte names, timestamps and forwarders.
 - ``dynamic_relocations`` provides the offset, version, symbol, header size
-  and payload size for each record.
+  and payload size for each record. ``blocks`` gives the file offset, page
+  RVA, size and entries of each relocation block. Function overrides
+  carry ``overrides`` and binary decision diagram nodes in ``bdd``.
 - ``debug_info``: list of debug directory entries (dicts).
 - ``relocations``: list of base relocation entries (dicts).
 - ``certificates``: list of certificates (dicts).
@@ -466,6 +470,9 @@ Methods:
 - ``overlay_bytes(size=INT_MAX)``: return overlay bytes or ``None``.
 - ``get_section_by_rva(rva)``: return a ``Section`` or ``None``.
 - ``get_section_by_offset(offset)``: return a ``Section`` or ``None``.
+- ``get_memory_mapped_image(max_virtual_address=0x10000000)`` returns the
+  headers and aligned raw sections without rebasing. The limit bounds
+  both the output size and the work spent copying overlapping sections.
 - ``get_data(rva, size)``: read bytes at a RVA or return ``None``.
 - ``get_bytes_at_offset(offset, size)``: read bytes at a file offset or return ``None``.
 - ``imported_dlls()``: list of imported DLL names.

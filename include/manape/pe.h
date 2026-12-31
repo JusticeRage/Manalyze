@@ -275,6 +275,7 @@ public:
 
 	DECLSPEC std::shared_ptr<const image_resource_directory> get_resource_tree() const { return _resource_tree; }
 	bool resources_partial() const { return _resources_partial; }
+	DECLSPEC shared_bytes get_memory_mapped_image(std::uint32_t max_address = 0x10000000) const;
 	const std::optional<image_export_directory>& get_export_directory() const { return _ied; }
 
 	DECLSPEC shared_resources get_resources() const {

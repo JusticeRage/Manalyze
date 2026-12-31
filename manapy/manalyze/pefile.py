@@ -1324,18 +1324,7 @@ class PE:
     def get_memory_mapped_image(self, max_virtual_address=0x10000000, ImageBase=None):
         if ImageBase is not None and ImageBase != self.OPTIONAL_HEADER.ImageBase:
             raise NotImplementedError("Rebasing is outside the read-only API")
-        data = bytearray(self.header)
-        for section in self.sections:
-            start = section.get_VirtualAddress_adj()
-            end = start + section.SizeOfRawData
-            if not section.SizeOfRawData or end > max_virtual_address:
-                continue
-            if section.get_PointerToRawData_adj() + section.SizeOfRawData > len(self._data):
-                continue
-            if start > len(data):
-                data.extend(bytes(start - len(data)))
-            data[start:end] = section.get_data()
-        return bytes(data)
+        return self.native.get_memory_mapped_image(max_virtual_address)
 
     def generate_checksum(self):
         field = self.OPTIONAL_HEADER.get_field_absolute_offset("CheckSum")
