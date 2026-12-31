@@ -108,7 +108,12 @@ bool PE::_parse_imports()
 	auto parsed = detail::parse_imports(image,
 		_ioh->directories[IMAGE_DIRECTORY_ENTRY_IMPORT],
 		_ioh->directories[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT],
-		get_architecture() != PE::x86, limits, diagnostics);
+		get_architecture() != PE::x86, limits, diagnostics, nullptr,
+		[&](detail::ParserDiagnostic diagnostic) {
+			_active_directory = IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT;
+			_diagnostic_code = "delay_imports";
+			diagnostics(diagnostic);
+		});
 
 	const std::uint64_t width = get_architecture() == PE::x86 ? 4 : 8;
 	size_t delay_index = 0;

@@ -883,6 +883,32 @@ PYBIND11_MODULE(_manalyze, m)
 			}
 			return out;
 		})
+		.def_property_readonly("directory_info", [](const mana::PE& pe) {
+			static const char* states[] = {"absent", "unsupported", "empty", "parsed", "partial", "invalid"};
+			py::list result;
+			for (const auto& entry : pe.get_directory_info()) {
+				py::dict item;
+				item["status"] = states[static_cast<unsigned>(entry.status)];
+				item["entry_offset"] = entry.entry_offset;
+				item["offset"] = entry.offset;
+				item["records"] = entry.records;
+				result.append(item);
+			}
+			return result;
+		})
+		.def_property_readonly("diagnostics", [](const mana::PE& pe) {
+			py::list result;
+			for (const auto& diagnostic : pe.get_diagnostics()) {
+				py::dict item;
+				item["code"] = diagnostic.code;
+				item["severity"] = diagnostic.error ? "error" : "warning";
+				item["directory"] = diagnostic.directory;
+				item["offset"] = diagnostic.offset;
+				item["message"] = py::bytes(diagnostic.message).attr("decode")("utf-8", "replace");
+				result.append(item);
+			}
+			return result;
+		})
 		.def_property_readonly("warnings", [](const mana::PE& pe) {
             py::list out;
             for (const auto& message : pe.get_warnings()) {

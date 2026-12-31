@@ -169,7 +169,7 @@ ImportParseResult parse_imports(const ImageView& image,
 	bool pe32_plus,
 	const ImportLimits& limits,
 	const DiagnosticSink& diagnostics,
-	ImportMetrics* metrics = nullptr);
+	ImportMetrics* metrics = nullptr, const DiagnosticSink& delay_diagnostics = {});
 
 TlsParseResult parse_tls(const ImageView& image,
 	const image_data_directory& directory,

@@ -208,6 +208,8 @@ void PE::_parse_extended_directories()
         return region;
     };
 
+    _active_directory = IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT;
+    _diagnostic_code = "bound_imports";
     const auto bound = directory(IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT);
     if (bound.size) {
         // Name offsets are 16-bit. Limit both the number of records and name length.
@@ -243,6 +245,8 @@ void PE::_parse_extended_directories()
         }
     }
 
+    _active_directory = IMAGE_DIRECTORY_ENTRY_EXCEPTION;
+    _diagnostic_code = "exceptions";
     const auto functions = directory(IMAGE_DIRECTORY_ENTRY_EXCEPTION);
     if (_h_pe->Machine == 0x8664 && functions.size) {
         constexpr size_t max_functions = 262144;
@@ -314,6 +318,8 @@ void PE::_parse_extended_directories()
         }
     }
 
+    _active_directory = IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG;
+    _diagnostic_code = "dynamic_relocations";
     if (!_config) return;
     const bool wide = opt.Magic == 0x20b;
     const size_t width = wide ? 8 : 4;

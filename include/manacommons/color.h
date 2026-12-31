@@ -18,6 +18,7 @@
 #pragma once
 
 #include <iostream>
+#include <functional>
 #include <vector>
 #include <string>
 #ifdef _WIN32
@@ -46,7 +47,8 @@ namespace utils
 // Capture parser diagnostics on this thread without redirecting process-wide stderr.
 class DECLSPEC_MANACOMMONS DiagnosticScope {
 public:
-    explicit DiagnosticScope(std::vector<std::string>& messages);
+    using Observer = std::function<void(bool error, const std::string&)>;
+    explicit DiagnosticScope(std::vector<std::string>& messages, Observer observer = {});
     ~DiagnosticScope();
     DiagnosticScope(const DiagnosticScope&) = delete;
     DiagnosticScope& operator=(const DiagnosticScope&) = delete;

@@ -220,7 +220,9 @@ const char* log_level_to_string(LogLevel level)
 namespace {
 class DiagnosticBuffer : public std::streambuf {
 public:
-    explicit DiagnosticBuffer(std::vector<std::string>& output) : messages(output), stream(this) {}
+    DiagnosticBuffer(std::vector<std::string>& output, DiagnosticScope::Observer callback)
+        : observer(std::move(callback)), messages(output), stream(this) {}
+    DiagnosticScope::Observer observer;
     std::vector<std::string>& messages;
     std::ostream stream;
     LogLevel level = LogLevel::WARNING;
@@ -239,6 +241,7 @@ public:
     {
         if (!line.empty() && messages.size() < LOG_CAP) {
             messages.push_back(line);
+            if (observer) observer(level == LogLevel::ERROR, line);
             if (should_log(level)) {
                 const bool error = level == LogLevel::ERROR;
                 print_colored_text(error ? "!" : "*", error ? RED : YELLOW, std::cerr,
@@ -257,10 +260,11 @@ thread_local DiagnosticBuffer* current = nullptr;
 struct DiagnosticScope::State {
     DiagnosticBuffer buffer;
     DiagnosticBuffer* previous;
-    explicit State(std::vector<std::string>& messages) : buffer(messages), previous(current) {}
+    State(std::vector<std::string>& messages, Observer observer) : buffer(messages, std::move(observer)), previous(current) {}
 };
 
-DiagnosticScope::DiagnosticScope(std::vector<std::string>& messages) : state(new State(messages))
+DiagnosticScope::DiagnosticScope(std::vector<std::string>& messages, Observer observer)
+    : state(new State(messages, std::move(observer)))
 {
     current = &state->buffer;
 }

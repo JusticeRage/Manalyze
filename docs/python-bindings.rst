@@ -728,3 +728,27 @@ SSDEEP hashing helpers:
 Example::
 
 	print(manalyze.ssdeep.hash_file("file.exe"))
+
+Directory status and diagnostics
+================================
+
+Use ``pe.directory_info[index]`` with a PE data directory index (0 through 15).
+For example, ``pe.directory_info[6]`` describes the debug directory. Each entry
+contains the file offset of the directory table slot (``entry_offset``), the
+file offset of the data (``offset``), the record count and a status. Unavailable
+offsets are ``None``. The status distinguishes missing (``absent``), unhandled
+(``unsupported``), empty (``empty``) and successfully parsed (``parsed``) directories.
+Check for ``partial`` when diagnostics accompany retained records and ``invalid``
+when parsing failed.
+
+Each item in ``pe.diagnostics`` includes a parser stage (``code``), severity,
+message, and optional directory index and file offset. The offset identifies
+the directory start or its table slot when available. It may differ from
+the exact byte that triggered the message. ``pe.warnings`` provides the messages
+alone.
+
+Use ``pe.mapped_offset(rva)`` and ``pe.mapped_rva(offset)`` for the aligned
+section layout used by the mapped image and the pefile API. These return
+``None`` when the address cannot be mapped. ``pe.section_layouts`` exposes
+the adjusted ranges. ``pe.rva_to_offset(rva)`` retains the parser's original
+directory lookup semantics.

@@ -505,7 +505,7 @@ ImportParseResult parse_imports(const ImageView& image,
 	bool pe32_plus,
 	const ImportLimits& limits,
 	const DiagnosticSink& diagnostics,
-	ImportMetrics* metrics)
+	ImportMetrics* metrics, const DiagnosticSink& delay_diagnostics)
 {
 	ImportParseResult result;
 	ImportParseContext context(limits, metrics);
@@ -595,7 +595,7 @@ ImportParseResult parse_imports(const ImageView& image,
 	}
 
 	parse_delay_import(image, delay_directory, pe32_plus, result, context,
-		diagnostics);
+		delay_diagnostics ? delay_diagnostics : diagnostics);
 
 	result.exhausted = context.exhausted;
 	return result;

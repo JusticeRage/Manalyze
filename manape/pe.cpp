@@ -87,6 +87,17 @@ bool read_bounded_utf16_string(FILE* file, std::uint64_t remaining, std::string&
 
 } // namespace
 
+void PE::_record_diagnostic(bool error, const std::string& message)
+{
+	std::optional<std::uint64_t> offset;
+	if (_active_directory) {
+		auto& entry = _directory_info[*_active_directory];
+		offset = entry.offset ? entry.offset : entry.entry_offset;
+		if (entry.status != directory_status::absent) entry.status = directory_status::partial;
+	}
+	_diagnostics.push_back({_diagnostic_code, message, error, _active_directory, offset});
+}
+
 PE::PE(const std::string& path)
 	: _path(path),
 	  _resource_path(path),
@@ -95,7 +106,9 @@ PE::PE(const std::string& path)
 	  _io_mutex(std::make_shared<std::mutex>())
 {
 #ifdef WITH_MANACOMMONS
-    utils::DiagnosticScope diagnostics(_warnings);
+    utils::DiagnosticScope diagnostics(_warnings, [this](bool error, const std::string& message) {
+        _record_diagnostic(error, message);
+    });
 #endif
 	FILE* f = fopen(_path.c_str(), "rb");
 	if (f == nullptr)
@@ -130,7 +143,9 @@ PE::PE(const std::string& display_path, pFile file_handle)
 	  _io_mutex(std::make_shared<std::mutex>())
 {
 #ifdef WITH_MANACOMMONS
-    utils::DiagnosticScope diagnostics(_warnings);
+    utils::DiagnosticScope diagnostics(_warnings, [this](bool error, const std::string& message) {
+        _record_diagnostic(error, message);
+    });
 #endif
 	if (_file_handle == nullptr)
 	{
@@ -163,7 +178,9 @@ PE::PE(const std::string& display_path, pFile file_handle,
 	  _io_mutex(std::make_shared<std::mutex>())
 {
 #ifdef WITH_MANACOMMONS
-    utils::DiagnosticScope diagnostics(_warnings);
+    utils::DiagnosticScope diagnostics(_warnings, [this](bool error, const std::string& message) {
+        _record_diagnostic(error, message);
+    });
 #endif
 	if (_file_handle == nullptr)
 	{
@@ -205,6 +222,7 @@ void PE::_initialize(const detail::PEParserWorkLimits& limits,
 	detail::WorkBudget rich_budget(limits.rich_entries);
 	detail::WorkBudget coff_symbol_budget(limits.coff_symbol_records);
 	detail::WorkBudget coff_string_budget(limits.coff_string_table_bytes);
+	_diagnostic_code = "coff";
 	_parse_coff_symbols(coff_symbol_budget, coff_string_budget, stats);
 	_parse_directories(rich_budget, stats);
 }
@@ -803,6 +821,7 @@ bool PE::_parse_image_optional_header()
 		static_cast<std::uint32_t>(available_directories));
 	for (std::uint32_t i = 0; i < directory_count; ++i)
 	{
+		_directory_info[i].entry_offset = std::uint64_t(_h_dos->e_lfanew) + sizeof(pe_header) + fixed_size + 8*i;
 		if (8 != fread(&ioh.directories[i], 1, 8, _file_handle.get()))
 		{
 			PRINT_ERROR << "Could not read directory entry " << i << "." << DEBUG_INFO_INSIDEPE << std::endl;
@@ -1288,15 +1307,51 @@ bool PE::_parse_directories(detail::WorkBudget& rich_budget,
 		return false;
 	}
 
-	_parse_imports();
-	_parse_exports();
-	_parse_resources();
-	_parse_debug();
-	_parse_relocations();
-	_parse_tls();
-	_parse_config();
-	_parse_certificates();
+	if (!_ioh) return false;
+	for (unsigned i = 0; i < _directory_info.size(); ++i) {
+		auto& info = _directory_info[i];
+		const auto& dir = _ioh->directories[i];
+		if (!info.entry_offset || (!dir.VirtualAddress && !dir.Size)) continue;
+		info.status = directory_status::unsupported;
+		const auto offset = i == IMAGE_DIRECTORY_ENTRY_SECURITY ? dir.VirtualAddress : rva_to_offset(dir.VirtualAddress);
+		if (offset && offset < _file_size) info.offset = offset;
+	}
+	auto run = [&](unsigned index, const char* code, auto parser) {
+		_active_directory = index;
+		_diagnostic_code = code;
+		if (!(this->*parser)() && _directory_info[index].status != directory_status::absent)
+			_directory_info[index].status = directory_status::partial;
+	};
+	run(IMAGE_DIRECTORY_ENTRY_IMPORT, "imports", &PE::_parse_imports);
+	run(IMAGE_DIRECTORY_ENTRY_EXPORT, "exports", &PE::_parse_exports);
+	run(IMAGE_DIRECTORY_ENTRY_RESOURCE, "resources", &PE::_parse_resources);
+	run(IMAGE_DIRECTORY_ENTRY_DEBUG, "debug", &PE::_parse_debug);
+	run(IMAGE_DIRECTORY_ENTRY_BASERELOC, "relocations", &PE::_parse_relocations);
+	run(IMAGE_DIRECTORY_ENTRY_TLS, "tls", &PE::_parse_tls);
+	run(IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, "load_config", &PE::_parse_config);
+	run(IMAGE_DIRECTORY_ENTRY_SECURITY, "certificates", &PE::_parse_certificates);
 	_parse_extended_directories();
+	_active_directory.reset();
+	auto finish = [&](unsigned index, size_t count, bool incomplete = false) {
+		auto& info = _directory_info[index];
+		if (info.status == directory_status::absent) return;
+		info.records = count;
+		if (!info.offset || incomplete || info.status == directory_status::partial)
+			info.status = count ? directory_status::partial : directory_status::invalid;
+		else info.status = count ? directory_status::parsed : directory_status::empty;
+	};
+	finish(IMAGE_DIRECTORY_ENTRY_IMPORT, _imports.size() - _delay_tables.size());
+	finish(IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, _delay_tables.size());
+	finish(IMAGE_DIRECTORY_ENTRY_EXPORT, _exports.size(), !_ied);
+	finish(IMAGE_DIRECTORY_ENTRY_RESOURCE, _resource_table.size(), _resources_partial);
+	finish(IMAGE_DIRECTORY_ENTRY_DEBUG, _debug_entries.size());
+	finish(IMAGE_DIRECTORY_ENTRY_BASERELOC, _relocations.size());
+	finish(IMAGE_DIRECTORY_ENTRY_TLS, _tls.has_value(), !_tls);
+	finish(IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, _config.has_value(), !_config);
+	finish(IMAGE_DIRECTORY_ENTRY_SECURITY, _certificates.size());
+	finish(IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT, _bound_imports.size());
+	if (_h_pe && _h_pe->Machine == 0x8664) finish(IMAGE_DIRECTORY_ENTRY_EXCEPTION, _exceptions.size());
+	_diagnostic_code = "rich";
 	_parse_rich_header(rich_budget, stats);
 	return true;
 }

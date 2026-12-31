@@ -485,3 +485,24 @@ def test_mapped_section_layouts_and_zero_offset():
     assert pe.get_offset_from_rva(layout["rva"]) == layout["raw"]
     assert pe.native.mapped_offset(0) == pe.native.mapped_rva(0) == 0
     assert pe.native.mapped_offset(0xffffffff) is None
+
+
+def test_directory_status_and_structured_diagnostics():
+    data, pe = image()
+    debug_rva, _ = directory(pe, 6)
+    source = pe.get_offset_from_rva(debug_rva)
+    assert pe.native.directory_info[6]["status"] == "parsed"
+    assert pe.native.directory_info[6]["entry_offset"] == pe.OPTIONAL_HEADER.DATA_DIRECTORY[6].get_file_offset()
+    assert pe.native.directory_info[6]["offset"] == source
+    assert pe.native.directory_info[6]["records"] == len(pe.native.debug_info)
+    assert pe.native.directory_info[15]["status"] == "absent"
+    struct.pack_into("<I", data, source + 24, 0xffffffff)
+    native = m.PE.from_bytes(data)
+    assert native.directory_info[6]["status"] == "partial"
+    assert [d["message"] for d in native.diagnostics] == native.warnings
+    error = next(d for d in native.diagnostics if d["directory"] == 6)
+    assert error["offset"] == source
+    assert error["code"] == "debug" and error["severity"] == "error"
+    assert not pe.native.diagnostics
+    struct.pack_into("<I", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[6].get_file_offset() + 4, 1)
+    assert m.PE.from_bytes(data).directory_info[6]["status"] == "invalid"

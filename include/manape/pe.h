@@ -22,6 +22,7 @@
 #include <iostream>
 #include <sstream>
 #include <algorithm>
+#include <array>
 #include <string>
 #include <mutex>
 #include <vector>
@@ -155,6 +156,21 @@ struct section_layout {
     std::uint32_t raw, rva, raw_size, mapped_size;
 };
 
+enum class directory_status { absent, unsupported, empty, parsed, partial, invalid };
+
+struct directory_info {
+    directory_status status = directory_status::absent;
+    std::optional<std::uint64_t> entry_offset, offset;
+    size_t records = 0;
+};
+
+struct parse_diagnostic {
+    std::string code, message;
+    bool error;
+    std::optional<unsigned> directory;
+    std::optional<std::uint64_t> offset;
+};
+
 class PE
 {
 
@@ -169,6 +185,8 @@ public:
 
 	DECLSPEC std::uint64_t get_filesize() const;
 
+    const std::array<directory_info, 16>& get_directory_info() const { return _directory_info; }
+    const std::vector<parse_diagnostic>& get_diagnostics() const { return _diagnostics; }
     const std::vector<std::string>& get_warnings() const { return _warnings; }
     const std::vector<runtime_function>& get_exceptions() const { return _exceptions; }
     const std::vector<bound_module>& get_bound_imports() const { return _bound_imports; }
@@ -647,6 +665,11 @@ private:
 	bool _resources_partial = false;
 	std::vector<pwin_certificate>					_certificates;
 	std::optional<rich_header>                   _rich_header;
+    std::array<directory_info, 16> _directory_info{};
+    std::vector<parse_diagnostic> _diagnostics;
+    std::optional<unsigned> _active_directory;
+    const char* _diagnostic_code = "headers";
+    void _record_diagnostic(bool error, const std::string& message);
     std::vector<std::string> _warnings;
     std::vector<runtime_function> _exceptions;
     std::vector<bound_module> _bound_imports;
