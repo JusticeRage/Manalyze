@@ -310,12 +310,21 @@ typedef struct vs_version_info_header_t
 	std::uint16_t		ValueLength;
 	std::uint16_t		Type;
 	std::string			Key;
+	std::uint64_t FileOffset = 0;
+	std::uint64_t ValueOffset = 0;
 } vs_version_info_header;
 typedef std::shared_ptr<vs_version_info_header> pvs_version_info_header;
 
 // ----------------------------------------------------------------------------
 
-// Non-standard enum. The last two field have been added for convenience.
+// Preserve the nested resource alongside the flattened StringTable used by plugins.
+struct version_block
+{
+	vs_version_info_header Header;
+	std::vector<version_block> Children;
+	std::string Text;
+	std::vector<std::pair<std::uint16_t, std::uint16_t>> Translations;
+};
 typedef std::pair<std::string, std::string> string_pair;
 typedef std::shared_ptr<string_pair> ppair;
 typedef struct vs_version_info_t
@@ -324,6 +333,7 @@ typedef struct vs_version_info_t
 	pfixed_file_info		Value;
 	std::string				Language;
 	std::vector<ppair>		StringTable;
+	std::vector<version_block> Children;
 } version_info;
 typedef std::shared_ptr<vs_version_info_t> pversion_info;
 

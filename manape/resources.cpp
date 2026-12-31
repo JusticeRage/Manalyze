@@ -77,7 +77,7 @@ namespace {
 	}
 
 	bool read_version_header_bounded(vs_version_info_header& header, FILE* file,
-		std::uint64_t extent_end)
+		std::uint64_t extent_end, std::uint64_t& block_end, bool root)
 	{
 		constexpr std::uint64_t fixed_size = 3 * sizeof(std::uint16_t);
 		std::uint64_t position = 0;
@@ -87,11 +87,12 @@ namespace {
 			fread(&header, 1, fixed_size, file) != fixed_size) {
 			return false;
 		}
-		if (header.Length == 0 || header.Length < fixed_size ||
-			header.Length > extent_end - position) {
-			return false;
-		}
-		const std::uint64_t block_end = position + header.Length;
+		header.FileOffset = position;
+		// Only the root has an independent extent from the resource data entry.
+		const auto length = root && !header.Length ?
+			std::min<std::uint64_t>(extent_end - position, 0xffff) : header.Length;
+		if (length < fixed_size || length > extent_end - position) return false;
+		block_end = position + length;
 		if (!read_utf16z_bounded(file, block_end, header.Key) ||
 			!current_offset(file, position)) {
 			return false;
@@ -101,7 +102,8 @@ namespace {
 		if (position > block_end || padding > block_end - position) {
 			return false;
 		}
-		return seek_absolute(file, position + padding);
+		header.ValueOffset = position + padding;
+		return seek_absolute(file, header.ValueOffset);
 	}
 
 	// Fallback mutex only serializes access within this translation unit.
@@ -737,32 +739,14 @@ DECLSPEC pversion_info Resource::interpret_as()
 		const std::uint64_t resource_end = resource_start + _size;
 		auto read_block = [&](vs_version_info_header& header,
 			std::uint64_t parent_end, const char* block_name,
-			std::uint64_t& block_start, std::uint64_t& block_end) -> bool {
+			std::uint64_t& block_start, std::uint64_t& block_end, bool root = false) -> bool {
 			if (!current_offset(f, block_start) || block_start > parent_end ||
-				!read_version_header_bounded(header, f, parent_end)) {
+				!read_version_header_bounded(header, f, parent_end, block_end, root)) {
 				PRINT_ERROR << "Could not read the RT_VERSION " << block_name
 					<< " header within its parent bounds." << DEBUG_INFO << std::endl;
 				return false;
 			}
 
-			std::uint64_t after_header = 0;
-			if (!current_offset(f, after_header) || after_header < block_start) {
-				PRINT_ERROR << "Could not determine the RT_VERSION " << block_name
-					<< " extent." << DEBUG_INFO << std::endl;
-				return false;
-			}
-			const std::uint64_t consumed = after_header - block_start;
-			if (header.Length == 0 || header.Length < consumed) {
-				PRINT_ERROR << "The RT_VERSION " << block_name
-					<< " has an invalid Length." << DEBUG_INFO << std::endl;
-				return false;
-			}
-			if (header.Length > parent_end - block_start) {
-				PRINT_ERROR << "The RT_VERSION " << block_name
-					<< " exceeds its parent bounds." << DEBUG_INFO << std::endl;
-				return false;
-			}
-			block_end = block_start + header.Length;
 			return true;
 		};
 
@@ -790,10 +774,14 @@ DECLSPEC pversion_info Resource::interpret_as()
 		const bool parsed = [&]() -> bool {
 			std::uint64_t root_start = 0;
 			std::uint64_t root_end = 0;
-			if (!read_block(res->Header, resource_end, "root", root_start, root_end)) {
+			if (!read_block(res->Header, resource_end, "root", root_start, root_end, true) ||
+				res->Header.Key != "VS_VERSION_INFO") {
 				return false;
 			}
 
+			if (!res->Header.Length) {
+				PRINT_WARNING << "Zero version root length, using the resource extent." << std::endl;
+			}
 			std::uint64_t fixed_info_offset = 0;
 			if (!current_offset(f, fixed_info_offset) ||
 				!fits_file_range(fixed_info_offset, sizeof(fixed_file_info), root_end)) {
@@ -810,7 +798,6 @@ DECLSPEC pversion_info Resource::interpret_as()
 				return false;
 			}
 
-			bool found_string_file_info = false;
 			std::uint64_t child_start = 0;
 			if (!current_offset(f, child_start) || child_start > root_end) {
 				PRINT_ERROR << "Could not determine the RT_VERSION child extent."
@@ -818,14 +805,15 @@ DECLSPEC pversion_info Resource::interpret_as()
 				return false;
 			}
 			while (child_start < root_end) {
-				vs_version_info_header child;
+				res->Children.emplace_back();
+				auto& group = res->Children.back();
+				auto& child = group.Header;
 				std::uint64_t child_end = 0;
 				if (!read_block(child, root_end, "child", child_start, child_end)) {
 					return false;
 				}
 
 				if (child.Key == "StringFileInfo") {
-					found_string_file_info = true;
 					bool found_string_table = false;
 					std::uint64_t table_start = 0;
 					if (!current_offset(f, table_start) || table_start > child_end) {
@@ -834,7 +822,9 @@ DECLSPEC pversion_info Resource::interpret_as()
 						return false;
 					}
 					while (table_start < child_end) {
-						vs_version_info_header table;
+						group.Children.emplace_back();
+						auto& strings = group.Children.back();
+						auto& table = strings.Header;
 						std::uint64_t table_end = 0;
 						if (!read_block(table, child_end, "StringTable",
 							table_start, table_end)) {
@@ -862,14 +852,16 @@ DECLSPEC pversion_info Resource::interpret_as()
 							return false;
 						}
 						while (string_start < table_end) {
-							vs_version_info_header string;
+							strings.Children.emplace_back();
+							auto& item = strings.Children.back();
+							auto& string = item.Header;
 							std::uint64_t string_end = 0;
 							if (!read_block(string, table_end, "string",
 								string_start, string_end)) {
 								return false;
 							}
 							if (string.ValueLength != 0) {
-								std::string value;
+								auto& value = item.Text;
 								if (!read_utf16z_bounded(f, string_end, value)) {
 									PRINT_ERROR << "Could not read an RT_VERSION string value "
 										<< "within its string bounds." << DEBUG_INFO << std::endl;
@@ -895,10 +887,28 @@ DECLSPEC pversion_info Resource::interpret_as()
 						return false;
 					}
 				}
-				else if (child.Key != "VarFileInfo") {
-					PRINT_ERROR << "StringFileInfo or VarFileInfo expected in RT_VERSION, read "
-						<< child.Key << " instead." << DEBUG_INFO << std::endl;
-					return false;
+				else if (child.Key == "VarFileInfo") {
+					auto start = child.ValueOffset;
+					while (start < child_end) {
+						version_block var;
+						std::uint64_t end = 0;
+						if (!read_block(var.Header, child_end, "Var", start, end)) break;
+						const auto bytes = var.Header.ValueLength;
+						if (bytes <= end - var.Header.ValueOffset && bytes % 4 == 0) {
+							for (unsigned int i = 0; i < bytes; i += 4) {
+								std::uint16_t pair[2];
+								if (fread(pair, 1, 4, f) != 4) return false;
+								var.Translations.emplace_back(pair[0], pair[1]);
+							}
+						}
+						if (!seek_next_block(start, var.Header.Length, end, child_end, "Var") ||
+							!current_offset(f, start)) return false;
+						group.Children.push_back(std::move(var));
+					}
+				}
+				else {
+					// Keep the header and skip the opaque payload using the validated length.
+					PRINT_WARNING << "Unknown RT_VERSION child block." << std::endl;
 				}
 
 				if (!seek_next_block(child_start, child.Length, child_end,
@@ -907,11 +917,6 @@ DECLSPEC pversion_info Resource::interpret_as()
 				}
 			}
 
-			if (!found_string_file_info) {
-				PRINT_ERROR << "StringFileInfo expected in RT_VERSION."
-					<< DEBUG_INFO << std::endl;
-				return false;
-			}
 			return true;
 		}();
 		if (!parsed) {
@@ -925,6 +930,18 @@ DECLSPEC pversion_info Resource::interpret_as()
 		}
 	}
 	return res;
+}
+
+// ----------------------------------------------------------------------------
+
+pversion_info PE::parse_version_info(std::uint32_t file_offset, std::uint32_t size) const
+{
+	if (!_initialized || !_file_handle || !fits_file_range(file_offset, size, _file_size)) {
+		return nullptr;
+	}
+	Resource leaf("RT_VERSION", 0, "", 0, size, 0, file_offset,
+		_resource_path, _file_handle, _file_size, _io_mutex);
+	return leaf.interpret_as<pversion_info>();
 }
 
 // ----------------------------------------------------------------------------

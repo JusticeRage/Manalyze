@@ -209,6 +209,9 @@ public:
 		return _initialized? std::make_shared<std::vector<pResource> >(_resource_table) : shared_resources();
 	}
 
+	// Interpret one RT_VERSION leaf independently of resource enumeration limits.
+	DECLSPEC pversion_info parse_version_info(std::uint32_t file_offset, std::uint32_t size) const;
+
 	DECLSPEC shared_exports get_exports() const {
 		return _initialized? std::make_shared<std::vector<pexported_function> >(_exports) : shared_exports();
 	}

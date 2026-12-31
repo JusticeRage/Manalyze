@@ -693,6 +693,63 @@ void check_version_strings(const mana::pversion_info& version)
 
 // ----------------------------------------------------------------------------
 
+BOOST_AUTO_TEST_CASE(parse_single_version_leaf_when_resource_enumeration_is_capped)
+{
+	auto bytes = make_repeated_resource_tree(257, 1, 1);
+	const auto blob = read_version_blob();
+	while (bytes.size() % 4) bytes.push_back(0);
+	const auto offset = static_cast<std::uint32_t>(bytes.size());
+	bytes.insert(bytes.end(), blob.begin(), blob.end());
+	auto pe = mana::PE::create_from_bytes(bytes.data(), bytes.size(), "version-leaf.exe");
+	BOOST_REQUIRE(pe && pe->is_valid());
+	BOOST_REQUIRE(pe->get_resources()->empty());
+	check_version_strings(pe->parse_version_info(offset, 0x2d4));
+	BOOST_CHECK(!pe->parse_version_info(offset, 0x2d5));
+	BOOST_CHECK(!pe->parse_version_info(offset, 8));
+	BOOST_CHECK(pe->get_resources()->empty());
+}
+
+BOOST_AUTO_TEST_CASE(preserve_unknown_version_block_and_known_sibling)
+{
+	auto blob = read_version_blob();
+	write_u16(blob, 0x5c + 6, 'X');
+	auto version = make_version_resource(blob, 0x2d4)->interpret_as<mana::pversion_info>();
+	BOOST_REQUIRE(version);
+	BOOST_REQUIRE_EQUAL(version->Children.size(), 2);
+	BOOST_CHECK_EQUAL(version->Children.front().Header.Key, "XtringFileInfo");
+	BOOST_CHECK(version->Children.front().Children.empty());
+	BOOST_CHECK(version->StringTable.empty());
+	BOOST_CHECK_EQUAL(version->Children.back().Header.Key, "VarFileInfo");
+	BOOST_REQUIRE_EQUAL(version->Children.back().Children.size(), 1);
+	BOOST_CHECK_EQUAL(version->Children.back().Children.front().Translations.size(), 1);
+}
+
+BOOST_AUTO_TEST_CASE(recover_zero_version_root_within_resource)
+{
+	auto blob = read_version_blob();
+	write_u16(blob, 0, 0);
+	auto version = make_version_resource(blob, 0x2d4)->interpret_as<mana::pversion_info>();
+	BOOST_REQUIRE(version);
+	check_version_strings(version);
+	BOOST_CHECK_EQUAL(version->Header.Length, 0);
+	BOOST_REQUIRE_EQUAL(version->Children.size(), 2);
+	const auto& tables = version->Children.front().Children;
+	BOOST_REQUIRE_EQUAL(tables.size(), 1);
+	BOOST_REQUIRE_EQUAL(tables.front().Children.size(), 8);
+	const auto& item = tables.front().Children.front();
+	BOOST_CHECK_EQUAL(item.Text, "manalyzer.org");
+	BOOST_REQUIRE_EQUAL(version->Children.back().Children.size(), 1);
+	BOOST_CHECK_EQUAL(version->Children.back().Children.front().Translations.size(), 1);
+
+	write_u16(blob, item.Header.ValueOffset - version->Header.FileOffset + 4, 0);
+	version = make_version_resource(blob, 0x2d4)->interpret_as<mana::pversion_info>();
+	BOOST_REQUIRE(version);
+	BOOST_REQUIRE(!version->StringTable.empty());
+	BOOST_CHECK_EQUAL(version->StringTable.front()->second, "ma");
+	write_u16(blob, 0x5c, 0);
+	BOOST_CHECK(!make_version_resource(blob, 0x2d4)->interpret_as<mana::pversion_info>());
+}
+
 BOOST_AUTO_TEST_CASE(parse_version_info_without_varfileinfo)
 {
 	auto blob = read_version_blob();
