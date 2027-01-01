@@ -106,3 +106,38 @@ def test_oreans_section_name(name):
     data[offset:offset + 8] = name
     result, = m.PE.from_bytes(data).analyze("packer")
     assert "Themida / WinLicense" in result.summary
+
+
+@pytest.mark.parametrize("name", [b".themida", b".winlice"])
+def test_oreans_3_section_signatures(tmp_path, name):
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    pe = pefile.PE(data=data, fast_load=True)
+
+    def rename(index, value):
+        offset = pe.sections[index].get_file_offset()
+        data[offset:offset + 8] = value
+
+    def matches():
+        results = m.PE.from_bytes(data).analyze("peid")
+        return any("Oreans Themida / WinLicense 3.x" in r.information.values() for r in results)
+
+    rename(0, b".boot\0\0\0")
+    data.extend(name)
+    assert not matches()  # Overlay strings are not section headers.
+    rename(-1, name)
+    assert matches()
+    path = tmp_path / "named.exe"
+    path.write_bytes(data)
+    assert m.PE(str(path)).analyze("peid") == m.PE.from_bytes(data).analyze("peid")
+
+    rename(0, b".text\0\0\0")
+    rename(1, b".boot\0\0\0")
+    assert not matches()  # Entry point outside .boot.
+    rename(1, b" " * 8)
+    assert not matches()
+    rename(2, b" " * 8)
+    assert matches()  # Layout without .boot.
+    stub = bytes.fromhex("83ec045053e801000000cc588bd840")
+    offset = pe.get_offset_from_rva(pe.OPTIONAL_HEADER.AddressOfEntryPoint)
+    data[offset:offset + len(stub)] = stub
+    assert not matches()  # Prefer the specific 2.x loader.

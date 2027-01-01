@@ -110,7 +110,12 @@ The following plugins are available:
   the zero-filled part of a writable, executable section. A section with no raw
   data is normal for uninitialized storage. A partially parsed directory means
   that analysis of its contents may be incomplete.
-* **peid**: Checks legacy PEiD signatures and the separately maintained ``protectors.yara`` rules. An Oreans 2.x loader match identifies the Themida / WinLicense family.
+* **peid**: Checks legacy PEiD signatures and the separately maintained
+  ``protectors.yara`` rules. The Oreans Themida / WinLicense 2.x signature
+  checks the entry-point code. The 3.x signature infers the generation from
+  a ``.themida`` or ``.winlice`` section plus either an entry point in
+  ``.boot`` or at least two section names consisting of eight spaces each.
+  A 2.x loader match takes precedence.
 
 * **packer**: Reports structural clues such as unusual section names and sparse imports. The minimum import count is configurable. A possible Themida / WinLicense layout is a heuristic and does not establish a version.
 * **imports**: Guesses a PE file's capabilities through its imported functions.
