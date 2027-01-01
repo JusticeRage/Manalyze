@@ -59,8 +59,9 @@ def test_memory_display_name_is_not_a_source():
 
 
 def test_packaged_compiler_rules():
-    pe = m.PE.from_bytes(Path("testfiles/manatest3.exe").read_bytes())
-    assert pe.analyze("compilers")[0].plugin == "compilers"
+    pe = m.PE.from_bytes(Path("testfiles/manatest.exe").read_bytes())
+    result, = pe.analyze("compilers")
+    assert "Microsoft Visual C++ 8" in result.information.values()
 
 
 @pytest.mark.parametrize("option", ["executable", "timeout"])
