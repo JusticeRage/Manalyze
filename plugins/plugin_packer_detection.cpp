@@ -123,7 +123,7 @@ const std::map<std::string, std::string> KNOWN_PACKER_SECTIONS = {
 	{"\\.spack", "This PE is packed with Simple Pack (by bagie)"},
 	{"\\.svkp", "This PE is packed with SVKP"},
 	{"\\.taz", "The PE is packed with PESpin"},
-	{"(\\.?Themida)|(WinLicen)", "This PE is packed with Themida"},
+	{"\\.?(Themida|WinLicen?)", "Possible Themida / WinLicense protection (section name)."},
 	{"\\.tsu(arch|stub)", "This PE is packed with TSULoader"},
 	{"PEPACK!!", "This PE is packed with PEPack"},
 	{"\\.(Upack|ByDwing)", "This PE is packed with Upack"},
@@ -205,12 +205,37 @@ public:
         }
     }
 
+    // A layout hint for unnamed Oreans loaders. Keep it independent of the
+    // versioned entry-point matches in protectors.yara.
+    static bool resembles_oreans(const mana::PE& pe, const mana::shared_sections& sections)
+    {
+        const auto header = pe.get_image_optional_header();
+        if (!header || sections->size() < 5 || !header->AddressOfEntryPoint ||
+            header->AddressOfEntryPoint != sections->back()->get_virtual_address() ||
+            !pe.rva_to_offset(header->AddressOfEntryPoint)) {
+            return false;
+        }
+        const auto name = [&](size_t i) {
+            auto value = *sections->at(i)->get_name();
+            value.erase(value.find_last_not_of(' ') + 1);
+            return value;
+        };
+        const auto lower = [](const std::string& value) {
+            return value.size() == 8 && value.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos;
+        };
+        // Section::get_name escapes embedded NULs in space-padded names.
+        static const std::regex blank(R"(( |\\x00){0,8})");
+        return std::regex_match(name(0), blank) && name(1) == ".rsrc" && name(2) == ".idata" &&
+               lower(name(sections->size() - 2)) && lower(name(sections->size() - 1));
+    }
+
     pResult analyze(const mana::PE& pe) override
     {
         pResult res = create_result();
 
         // Analyze sections
         mana::shared_sections sections = pe.get_sections();
+        double first_entropy = 0;
         for (mana::shared_sections::element_type::const_iterator it = sections->begin() ; it != sections->end() ; ++it)
         {
             if (common_names.end() == std::find(common_names.begin(), common_names.end(), *(*it)->get_name()))
@@ -247,6 +272,9 @@ public:
             }
 
             double entropy = (*it)->get_entropy();
+            if (it == sections->begin()) {
+                first_entropy = entropy;
+            }
             if (entropy > 7.)
             {
                 std::stringstream ss;
@@ -257,6 +285,9 @@ public:
 
         // A single CLR bootstrap import is normal for managed executables and DLLs.
         const auto imports = pe.count_imported_functions();
+        if (imports > 0 && imports <= 4 && first_entropy >= 7.5 && resembles_oreans(pe, sections)) {
+            res->add_information("Possible Themida / WinLicense protection based on section layout, entropy and sparse imports.");
+        }
         bool clr_bootstrap = false;
         if (imports == 1)
         {

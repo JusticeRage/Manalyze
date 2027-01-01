@@ -1,6 +1,7 @@
 """Entry-point signatures must agree for file and byte scans."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -67,3 +68,41 @@ def test_oreans_signature_only_at_entry_point(tmp_path, stub):
         results = m.PE.from_bytes(data).analyze("peid")
         assert m.PE(str(path)).analyze("peid") == results
         assert any("Oreans Themida / WinLicense 2.x" in r.information.values() for r in results) == (shift == 0)
+
+
+def test_oreans_layout_requires_corroborating_evidence():
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    pe = pefile.PE(data=data)
+    sections = pe.sections
+    for index, name in [(0, b"   \0    "), (1, b".rsrc   "), (2, b".idata  "),
+                        (-2, b"abcdefgh"), (-1, b"ijklmnop")]:
+        offset = sections[index].get_file_offset()
+        data[offset:offset + 8] = name
+    start = sections[0].PointerToRawData
+    size = sections[0].SizeOfRawData
+    data[start:start + size] = bytes(range(256)) * (size // 256)
+    field = pe.OPTIONAL_HEADER.get_field_absolute_offset("AddressOfEntryPoint")
+    struct.pack_into("<I", data, field, sections[-1].VirtualAddress)
+
+    def has_hint():
+        result, = m.PE.from_bytes(data).analyze("packer")
+        return any("Possible Themida" in value for value in result.information.values())
+
+    assert not has_hint()
+    # Keep one descriptor and one 64-bit thunk.
+    descriptor = pe.get_offset_from_rva(pe.OPTIONAL_HEADER.DATA_DIRECTORY[1].VirtualAddress)
+    thunk = pe.get_offset_from_rva(pe.DIRECTORY_ENTRY_IMPORT[0].struct.OriginalFirstThunk)
+    data[descriptor + 20:descriptor + 40] = bytes(20)
+    data[thunk + 8:thunk + 16] = bytes(8)
+    assert has_hint()
+    struct.pack_into("<I", data, field, sections[-1].VirtualAddress + 1)
+    assert not has_hint()
+
+
+@pytest.mark.parametrize("name", [b".themida", b".winlice", b"WinLicen"])
+def test_oreans_section_name(name):
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    offset = pefile.PE(data=data, fast_load=True).sections[-1].get_file_offset()
+    data[offset:offset + 8] = name
+    result, = m.PE.from_bytes(data).analyze("packer")
+    assert "Themida / WinLicense" in result.summary

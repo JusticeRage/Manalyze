@@ -25,7 +25,7 @@ If you have managed to :doc:`obtain <obtaining-manalyze>` and :doc:`configure <i
     Available plugins:
       - clamav: Scans the binary with ClamAV virus definitions.
       - compilers: Tries to determine which compiler generated the binary.
-      - peid: Returns the PEiD signature of the binary.
+      - peid: Checks PEiD and protector signatures.
       - strings: Looks for suspicious strings (anti-VM, process names...).
       - findcrypt: Detects embedded cryptographic constants.
       - structure: Reports inconsistent PE layouts and incomplete directory parsing.
@@ -110,7 +110,9 @@ The following plugins are available:
   the zero-filled part of a writable, executable section. A section with no raw
   data is normal for uninitialized storage. A partially parsed directory means
   that analysis of its contents may be incomplete.
-* **packer**: Applies PEiD signatures to try to detect if the file was packed. Warnings will also be raised based on unusual section names and a low number of imports (which can be set in the configuration file to better suit your needs).
+* **peid**: Checks legacy PEiD signatures and the separately maintained ``protectors.yara`` rules. An Oreans 2.x loader match identifies the Themida / WinLicense family.
+
+* **packer**: Reports structural clues such as unusual section names and sparse imports. The minimum import count is configurable. A possible Themida / WinLicense layout is a heuristic and does not establish a version.
 * **imports**: Guesses a PE file's capabilities through its imported functions.
 * **resources**: Analyzes a program's resources to see if it contains encrypted files and/or suspicious filetypes. This plugin also contains a couple of heuristic methods to determine if a file might be a `dropper <https://en.wikipedia.org/wiki/Dropper_%28malware%29>`_.
 * **mitigation**: Reports /GS, SafeSEH, ASLR, DEP, CFG, XFG and CET metadata.
