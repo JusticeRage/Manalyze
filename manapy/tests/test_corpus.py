@@ -32,6 +32,8 @@ def test_snapshot_diff(tool):
     assert result["directory_changes"][0] == {"invalid -> partial": 1, "gained": 1}
     assert result["directory_changes"][1] == {"lost": 3}
     assert result["performance"]["median_cpu_us"] == [20, 35]
+    assert result["before"]["goodware_verdicts"]["structure"] == {"NO_OPINION": 1}
+    assert result["after"]["verdicts"]["structure"] == {"SUSPICIOUS": 1}
     assert result["goodware_alert_changes"] == {"new": 1}
     assert result["status_changes"] == {"timeout -> signal 11": 1}
     assert result["plugin_changes"]["structure"] == {"NO_OPINION -> SUSPICIOUS": 1}
@@ -56,6 +58,7 @@ def test_offline_snapshot(repo_root, tmp_path):
     rows = json.loads(output)["rows"].values()
     assert sorted(row["status"] for row in rows) == ["non-MZ", "parsed"]
     assert sum(row["goodware"] for row in rows) == 1
+    assert subprocess.run(cmd + ["--plugins", "structure,imports"], capture_output=True).returncode == 0
     for name in ("all", "virustotal"):
         assert subprocess.run(cmd + ["--plugins", name], capture_output=True).returncode == 2
 

@@ -112,7 +112,11 @@ python "$tool" diff before.json after.json
 The optional goodware file is a JSON list or object whose entries or
 values contain a `sha256` field. Unlabelled files have unknown ground truth.
 The default plugin is `structure`. Use e.g. `--plugins structure,imports`
-on both runs to compare multiple offline plugins. The tool rejects
+on both runs to compare multiple offline plugins. On Linux, to include
+every supported plugin with bundled rules, pass
+`--plugins structure,imports,mitigation,compilers,packer,overlay,strings,resources,peid,findcrypt,cryptoaddress,authenticode`.
+For large files and multiple plugins, try `--memory-mib 2560` on both builds.
+ClamAV requires separately generated rules and is excluded. The tool rejects
 `all` and network plugins. Use an isolated offline environment with
 untrusted samples. Snapshots contain per-input fingerprints, counts,
 statuses, verdicts and performance measurements. Keep them private.
@@ -122,7 +126,9 @@ selections. It counts each distinct input once. Directory changes are
 keyed by PE directory index. Gains and losses count retained records
 per input, so changes in opposite directions stay visible. A change to
 plugin text or details can change the output fingerprint without changing
-the verdict. Goodware alerts count files with at least one suspicious or
+the verdict. The `verdicts` and `goodware_verdicts` tables show per-plugin
+counts on all parsed files and the labelled subset, including silent results.
+Goodware alerts count files with at least one suspicious or
 malicious verdict. Timeouts, signals and failures appear in the status
 counts.
 
@@ -131,3 +137,20 @@ parsed successfully by both. CPU time covers parsing, plugin analysis
 and fingerprinting, excluding archive extraction. Peak worker RSS includes
 input buffers. Repeat runs on the same host with the same worker limits
 before drawing conclusions about small changes.
+
+## Release checklist
+
+- Build the wheel and reference CLI from the same commit. Check the
+  [wheel workflow](../.github/workflows/manapy.yml) for Linux, macOS and
+  Windows with Python 3.10 and 3.13.
+- Install each repaired wheel in a clean environment. Check imports with
+  `python -I`, then run `python -I -m mypy --strict manapy/tests/typing_usage.py`
+  and `python -I -m pytest -q manapy/tests` with `MANALYZE_TEST_CLI` set
+  to the reference executable. Install the pinned pefile test dependency
+  above so the differential tests run.
+- Run the local snapshot comparison on the same corpus and plugin set
+  as the previous build. Review lost records, new worker failures,
+  goodware verdict changes and large shifts in memory or CPU usage.
+- Verify that the API guide covers new arguments, return types and
+  intentional differences. Check the package version and bundled licenses
+  before publishing.

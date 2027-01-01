@@ -14,7 +14,7 @@ from corpus import inputs, run
 
 # Only in-process, offline plugins. Never expand "all" or load a user config.
 OFFLINE = {"structure", "imports", "mitigation", "compilers", "packer", "overlay",
-           "strings", "resources", "peid", "findcrypt", "cryptoaddress"}
+           "strings", "resources", "peid", "findcrypt", "cryptoaddress", "authenticode"}
 
 
 def fingerprint(value):
@@ -69,11 +69,18 @@ def snapshot(args):
     return {"format": 1, "label": args.label, "plugins": plugins, "rows": rows}
 
 
-def totals(rows):
+def verdicts(rows, plugins):
+    return {plugin: Counter(row["findings"][plugin][0] if plugin in row["findings"] else "silent"
+                            for row in rows) for plugin in plugins}
+
+
+def totals(rows, plugins):
     parsed = [row for row in rows if row["status"] == "parsed"]
     controls = [row for row in parsed if row["goodware"]]
     return {"status": Counter(row["status"] for row in rows),
             "with_findings": sum(bool(row["findings"]) for row in parsed),
+            "verdicts": verdicts(parsed, plugins),
+            "goodware_verdicts": verdicts(controls, plugins),
             "goodware_parsed": len(controls),
             "goodware_with_findings": sum(bool(row["findings"]) for row in controls),
             "goodware_alerts": sum(alert(row) for row in controls)}
@@ -123,7 +130,8 @@ def compare(before, after):
             x, y = [reduce(pair[i][metric] for pair in pairs) for i in range(2)]
             performance[f"{reduce.__name__}_{metric}"] = [x, y]
     return {"labels": [before["label"], after["label"]], "plugins": before["plugins"],
-            "before": totals(left.values()), "after": totals(right.values()),
+            "before": totals(left.values(), before["plugins"]),
+            "after": totals(right.values(), after["plugins"]),
             "status_changes": status, "directory_changes": directories, "plugin_changes": changes,
             "goodware_alert_changes": alerts, "performance": performance}
 
