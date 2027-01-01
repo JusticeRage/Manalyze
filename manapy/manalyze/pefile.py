@@ -358,7 +358,10 @@ class PE:
             fast_load = globals()["fast_load"]
         if (name is None) == (data is None):
             raise ValueError("Provide either name or data")
-        self._data = Path(name).read_bytes() if data is None else bytes(memoryview(data))
+        if data is None:
+            self._data = Path(name).read_bytes()
+        else:
+            self._data = data if type(data) is bytes else bytes(memoryview(data))
         self.native = NativePE.from_bytes(self._data, str(name) if name is not None else "<memory>")
         if not self.native.is_valid:
             raise PEFormatError("Invalid PE")

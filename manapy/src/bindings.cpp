@@ -61,24 +61,30 @@ py::bytes bytes_from_array(const std::uint8_t* data, size_t size)
 	return py::bytes(reinterpret_cast<const char*>(data), size);
 }
 
+// Keep the exporter alive through the native call. Only non-contiguous
+// inputs require a temporary copy. ManaPE creates its own backing store.
+py::buffer_info byte_buffer(const py::object& obj)
+{
+	auto* view = PyMemoryView_GetContiguous(obj.ptr(), PyBUF_READ, 'C');
+	if (!view) throw py::error_already_set();
+	auto info = py::reinterpret_steal<py::buffer>(view).request();
+	if (info.itemsize != 1)
+		throw py::type_error("Expected a bytes-like object with itemsize 1");
+	return info;
+}
+
+std::shared_ptr<mana::PE> pe_from_buffer(const py::object& data, const std::string& name_hint)
+{
+	auto info = byte_buffer(data);
+	return mana::PE::create_from_bytes(static_cast<const std::uint8_t*>(info.ptr), info.size, name_hint);
+}
+
 std::vector<std::uint8_t> to_byte_vector(const py::object& obj)
 {
-	if (py::isinstance<py::bytes>(obj)) {
-		std::string data = obj.cast<std::string>();
-		return std::vector<std::uint8_t>(data.begin(), data.end());
-	}
-
-	try {
-		py::buffer buffer(obj);
-		py::buffer_info info = buffer.request();
-		if (info.itemsize != 1) {
-			throw py::type_error("Expected a bytes-like object with itemsize 1");
-		}
-		auto* ptr = static_cast<const unsigned char*>(info.ptr);
-		return std::vector<std::uint8_t>(ptr, ptr + info.size);
-	} catch (const py::error_already_set&) {
-		throw py::type_error("Expected bytes, bytearray, or buffer");
-	}
+	auto info = byte_buffer(obj);
+	if (!info.size) return {};
+	auto* ptr = static_cast<const std::uint8_t*>(info.ptr);
+	return {ptr, ptr + info.size};
 }
 
 py::dict to_dict(const mana::image_data_directory& dir)
@@ -750,19 +756,10 @@ PYBIND11_MODULE(_manalyze, m)
 
 	py::class_<mana::PE, std::shared_ptr<mana::PE>>(m, "PE")
 		.def(py::init([](const std::string& path) { return mana::PE::create(path); }), py::arg("path"))
-		.def(py::init([](const py::object& data, const std::string& name_hint) {
-			auto bytes = to_byte_vector(data);
-			return mana::PE::create_from_bytes(bytes.data(), bytes.size(), name_hint);
-		}), py::arg("data"), py::arg("name_hint") = "<memory>")
+		.def(py::init(&pe_from_buffer), py::arg("data"), py::arg("name_hint") = "<memory>")
 		.def_static("create", &mana::PE::create)
-		.def_static("create_from_bytes", [](const py::object& data, const std::string& name_hint) {
-			auto bytes = to_byte_vector(data);
-			return mana::PE::create_from_bytes(bytes.data(), bytes.size(), name_hint);
-		}, py::arg("data"), py::arg("name_hint") = "<memory>")
-		.def_static("from_bytes", [](const py::object& data, const std::string& name_hint) {
-			auto bytes = to_byte_vector(data);
-			return mana::PE::create_from_bytes(bytes.data(), bytes.size(), name_hint);
-		}, py::arg("data"), py::arg("name_hint") = "<memory>")
+		.def_static("create_from_bytes", &pe_from_buffer, py::arg("data"), py::arg("name_hint") = "<memory>")
+		.def_static("from_bytes", &pe_from_buffer, py::arg("data"), py::arg("name_hint") = "<memory>")
 		.def_property_readonly("path", [](const mana::PE& pe) { return string_or_none(pe.get_path()); })
 		.def_property_readonly("filesize", &mana::PE::get_filesize)
 		.def_property_readonly("architecture", &mana::PE::get_architecture)

@@ -90,13 +90,15 @@ Parsing from memory
 	pe = manalyze.PE.from_bytes(data)
 	print(pe.is_valid)
 
-Under the hood, the C++ bindings open the bytes as an in-memory stream on POSIX
-(``fmemopen``/``fopencookie`` where available). On Windows, a delete-on-close
-temporary file is used as a fallback. The temporary backing store is removed
-when the ``PE`` object is destroyed.
+ManaPE takes an independent snapshot. You can modify or release a
+``bytearray`` after construction. A strided ``memoryview`` is read in its
+logical order. Contiguous byte buffers pass directly to the native
+constructor without an intermediate Python string or C++ vector.
 
-Note: keep the ``PE`` object alive while you access ``Resource`` objects, since
-resource materialization reads from the underlying file handle.
+On glibc the backing store is an in-memory stream. Windows uses a
+delete-on-close temporary file. Other POSIX platforms use ``tmpfile()``.
+Keep the ``PE`` object alive while accessing ``Resource`` objects so
+their underlying file handle remains available.
 
 Listing imports and exports::
 

@@ -20,3 +20,7 @@ def test_b64encode() -> None:
         "The quick brown fox\njumps over the lazy dog",
         "VGhlIHF1aWNrIGJyb3duIGZveApqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZw==",
     )
+
+
+def test_strided_bytes() -> None:
+    assert m.utils.b64encode(memoryview(b"f-o-o-")[::2]) == "Zm9v"

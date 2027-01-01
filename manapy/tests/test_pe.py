@@ -362,3 +362,18 @@ def test_parse_from_bytes() -> None:
     pe = m.PE.from_bytes(data)
     assert pe.is_valid
     assert pe.filesize == 16360
+
+
+def test_bytes_constructors_snapshot_strided_input() -> None:
+    data = Path("testfiles/manatest.exe").read_bytes()
+    source = bytearray(len(data) * 2)
+    source[::2] = data
+    for factory in (m.PE, m.PE.from_bytes, m.PE.create_from_bytes):
+        pe = factory(memoryview(source)[::2], "snapshot.exe")
+        assert pe.is_valid and pe.raw_bytes() == data
+    source[0] = 0
+    assert pe.raw_bytes() == data
+    mutable = bytearray(data)
+    snapshot = m.PE.from_bytes(mutable)
+    mutable.clear()
+    assert snapshot.raw_bytes() == data
