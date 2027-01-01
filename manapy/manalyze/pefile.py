@@ -10,19 +10,41 @@ import time
 import uuid
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, TYPE_CHECKING
+from typing import Any, Iterable, TYPE_CHECKING
 
 from . import ImportLoadType, PE as NativePE, nt
 
 if TYPE_CHECKING:
     from .analysis import PluginResult, Selection
 
+IMAGE_DOS_SIGNATURE = 0x5A4D
+IMAGE_NT_SIGNATURE = 0x4550
+IMAGE_NUMBEROF_DIRECTORY_ENTRIES = 16
+MAX_SYMBOL_EXPORT_COUNT = 8192
+fast_load = False
 OPTIONAL_HEADER_MAGIC_PE = 0x10B
 OPTIONAL_HEADER_MAGIC_PE_PLUS = 0x20B
 
 
 class PEFormatError(Exception):
     pass
+
+
+def power_of_two(val: int) -> bool:
+    return val > 0 and val & (val - 1) == 0
+
+
+def count_zeroes(data: bytes | bytearray) -> int:
+    return data.count(0)
+
+
+def retrieve_flags(flag_dict, flag_filter):
+    return [(key, value) for key, value in flag_dict.items()
+            if isinstance(key, type(flag_filter)) and key.startswith(flag_filter)]
+
+
+def two_way_dict(pairs):
+    return _lookup(dict(pairs))
 
 
 def _lookup(table):
@@ -149,9 +171,11 @@ class Structure(_View):
         return obj
 
     def sizeof(self):
+        # type: () -> int
         return self._size
 
     def get_file_offset(self):
+        # type: () -> int
         return self._offset
 
     def get_field_relative_offset(self, field_name):
@@ -243,6 +267,16 @@ H:NumberOfRelocations H:NumberOfLinenumbers I:Characteristics
 
 
 class SectionStructure(Structure):
+    Name: bytes
+    VirtualAddress: int
+    Misc_VirtualSize: int
+    SizeOfRawData: int
+    PointerToRawData: int
+    Characteristics: int
+    PointerToRawData_adj: int
+    VirtualAddress_adj: int
+    next_section_virtual_address: int | None
+
     def __init__(self, native, offset, data, pe, layout=None):
         super().__init__("IMAGE_SECTION_HEADER", offset, _SECTION, data,
                          flags=("Characteristics", nt.SECTION_CHARACTERISTICS))
@@ -259,20 +293,25 @@ class SectionStructure(Structure):
         return self.VirtualAddress_adj
 
     def contains_offset(self, offset):
+        # type: (int) -> bool
         return 0 <= offset - self.PointerToRawData_adj < self.SizeOfRawData
 
     def contains_rva(self, rva):
+        # type: (int) -> bool
         return 0 <= rva - self.VirtualAddress_adj < self._mapped_size
 
     contains = contains_rva
 
     def get_offset_from_rva(self, rva):
+        # type: (int) -> int
         return self.PointerToRawData_adj + rva - self.VirtualAddress_adj
 
     def get_rva_from_offset(self, offset):
+        # type: (int) -> int
         return self.VirtualAddress_adj + offset - self.PointerToRawData_adj
 
     def get_data(self, start=None, length=None, ignore_padding=False):
+        # type: (int | None, int | None, bool) -> bytes
         first = self.PointerToRawData_adj if start is None else self.get_offset_from_rva(start)
         size = min(self.Misc_VirtualSize, self.SizeOfRawData) if ignore_padding else self.SizeOfRawData
         end = self.PointerToRawData_adj + size
@@ -287,18 +326,23 @@ class SectionStructure(Structure):
         return -sum(p * math.log2(p) for p in frequencies)
 
     def get_entropy(self):
+        # type: () -> float
         return self._native.entropy
 
     def get_hash_md5(self):
+        # type: () -> str
         return hashlib.md5(self.get_data()).hexdigest()
 
     def get_hash_sha1(self):
+        # type: () -> str
         return hashlib.sha1(self.get_data()).hexdigest()
 
     def get_hash_sha256(self):
+        # type: () -> str
         return hashlib.sha256(self.get_data()).hexdigest()
 
     def get_hash_sha512(self):
+        # type: () -> str
         return hashlib.sha512(self.get_data()).hexdigest()
 
 
@@ -306,7 +350,12 @@ class PE:
     """Read-only compatibility view. fast_load defers Python directory views only."""
 
     def __init__(self, name: str | Path | None = None, data: bytes | bytearray | memoryview | None = None,
-                 fast_load: bool = False) -> None:
+                 fast_load: bool | None = None, max_symbol_exports: int = MAX_SYMBOL_EXPORT_COUNT,
+                 max_repeated_symbol: int = 120) -> None:
+        self.max_symbol_exports = max_symbol_exports
+        self.max_repeated_symbol = max_repeated_symbol
+        if fast_load is None:
+            fast_load = globals()["fast_load"]
         if (name is None) == (data is None):
             raise ValueError("Provide either name or data")
         self._data = Path(name).read_bytes() if data is None else bytes(memoryview(data))
@@ -348,10 +397,11 @@ class PE:
     def __enter__(self) -> PE:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: Any) -> None:
         self.close()
 
     def close(self):
+        # type: () -> None
         self.native = None
         self._data = b""
         self.header = b""
@@ -461,6 +511,7 @@ class PE:
         print(self.dump_info(encoding=encoding))
 
     def get_warnings(self):
+        # type: () -> list[str]
         return list(self._warnings)
 
     def show_warnings(self):
@@ -499,12 +550,15 @@ class PE:
         return struct.pack("<Q", word)
 
     def get_section_by_rva(self, rva):
+        # type: (int) -> SectionStructure | None
         return next((s for s in self.sections if s.contains_rva(rva)), None)
 
     def get_section_by_offset(self, offset):
+        # type: (int) -> SectionStructure | None
         return next((s for s in self.sections if s.contains_offset(offset)), None)
 
     def get_offset_from_rva(self, rva):
+        # type: (int) -> int
         offset = self.native.mapped_offset(rva) if 0 <= rva < 1 << 64 else None
         if offset is None:
             raise PEFormatError(f"Unmapped RVA {rva:#x}")
@@ -513,6 +567,7 @@ class PE:
     get_physical_by_rva = get_offset_from_rva
 
     def get_rva_from_offset(self, offset):
+        # type: (int) -> int | None
         return self.native.mapped_rva(offset) if 0 <= offset < 1 << 64 else None
 
     def get_data(self, rva=0, length=None):
@@ -547,12 +602,15 @@ class PE:
         return None
 
     def get_word_from_offset(self, offset):
+        # type: (int) -> int | None
         return self._number(self._data, offset, 2)
 
     def get_dword_from_offset(self, offset):
+        # type: (int) -> int | None
         return self._number(self._data, offset, 4)
 
     def get_qword_from_offset(self, offset):
+        # type: (int) -> int | None
         return self._number(self._data, offset, 8)
 
     def get_word_from_data(self, data, offset):
@@ -571,20 +629,25 @@ class PE:
             return None
 
     def get_word_at_rva(self, rva):
+        # type: (int) -> int | None
         return self._number_at_rva(rva, 2)
 
     def get_dword_at_rva(self, rva):
+        # type: (int) -> int | None
         return self._number_at_rva(rva, 4)
 
     def get_qword_at_rva(self, rva):
+        # type: (int) -> int | None
         return self._number_at_rva(rva, 8)
 
     def full_load(self):
+        # type: () -> None
         rich = self.parse_rich_header()
         self.RICH_HEADER = _View(**rich) if rich else None
         self.parse_data_directories()
 
     def parse_data_directories(self, directories=None, forwarded_exports_only=False, import_dllnames_only=False):
+        # type: (int | Iterable[int] | None, bool, bool) -> None
         loaders = {
             0: lambda: self._exports(forwarded_exports_only),
             1: lambda: self._imports(import_dllnames_only),
@@ -688,9 +751,26 @@ class PE:
                          "I:AddressOfNames I:AddressOfNameOrdinals", self._data)
         if desc.all_zeroes():
             return None
+        # Limit the compatibility view only. ManaPE retains all recovered
+        # records and orders named aliases before ordinal-only entries.
         symbols = []
+        counts = Counter()
+        named = True
+        stopped = False
         for item in self.native.exports:
             if forwarded_only and not item.forwarder_bytes:
+                continue
+            if named and not item.name_offset:
+                named = False
+                counts.clear()
+                stopped = False
+            if stopped:
+                continue
+            key = (item.name_bytes, item.address) if named else item.address
+            counts[key] += 1
+            if len(counts) > self.max_symbol_exports or counts[key] > (10 if named else self.max_repeated_symbol):
+                self._warn("Export view limit reached for " + ("named symbols" if named else "ordinal entries"))
+                stopped = True
                 continue
             symbols.append(_View(name=item.name_bytes if item.name_offset else None, address=item.address, ordinal=item.ordinal,
                                  ordinal_offset=item.ordinal_offset or None, name_offset=item.name_offset or None,
@@ -1294,6 +1374,7 @@ class PE:
                 for text in (resource.interpret_string_table() or []) if text]
 
     def get_exphash(self):
+        # type: () -> str
         exports = getattr(self, "DIRECTORY_ENTRY_EXPORT", None)
         if not exports:
             return ""
@@ -1317,9 +1398,11 @@ class PE:
         return hashlib.md5(b",".join(names)).hexdigest()
 
     def has_relocs(self):
+        # type: () -> bool
         return bool(getattr(self, "DIRECTORY_ENTRY_BASERELOC", None))
 
     def get_overlay_data_start_offset(self):
+        # type: () -> int | None
         # pefile counts certificate data as overlay. Native overlay_bytes skips it.
         ends = [self.OPTIONAL_HEADER.get_file_offset() + self.OPTIONAL_HEADER.sizeof()]
         ends.extend(s.PointerToRawData + s.SizeOfRawData for s in self.sections)
@@ -1334,10 +1417,12 @@ class PE:
         return end if end < len(self._data) else None
 
     def get_overlay(self):
+        # type: () -> bytes | None
         offset = self.get_overlay_data_start_offset()
         return None if offset is None else self._data[offset:]
 
     def trim(self):
+        # type: () -> bytes
         return self._data[:self.get_overlay_data_start_offset()]
 
     def get_memory_mapped_image(self, max_virtual_address=0x10000000, ImageBase=None):
@@ -1346,6 +1431,7 @@ class PE:
         return self.native.get_memory_mapped_image(max_virtual_address)
 
     def generate_checksum(self):
+        # type: () -> int
         field = self.OPTIONAL_HEADER.get_field_absolute_offset("CheckSum")
         total = 0
         for start, end in ((0, field), (field + 4, len(self._data))):
@@ -1358,12 +1444,15 @@ class PE:
         return total + len(self._data)
 
     def verify_checksum(self):
+        # type: () -> bool
         return self.generate_checksum() == self.OPTIONAL_HEADER.CheckSum
 
     def is_dll(self):
+        # type: () -> bool
         return self.FILE_HEADER.IMAGE_FILE_DLL
 
     def is_driver(self):
+        # type: () -> bool
         self.parse_data_directories([1])
         imports = getattr(self, "DIRECTORY_ENTRY_IMPORT", [])
         drivers = {b"ntoskrnl.exe", b"hal.dll", b"ndis.sys", b"bootvid.dll", b"kdcom.dll"}
@@ -1373,4 +1462,5 @@ class PE:
                     and any(s.Name.rstrip(b"\0").lower() in (b"page", b"paged") for s in self.sections))
 
     def is_exe(self):
+        # type: () -> bool
         return self.FILE_HEADER.IMAGE_FILE_EXECUTABLE_IMAGE and not self.is_dll() and not self.is_driver()

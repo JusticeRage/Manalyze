@@ -97,3 +97,54 @@ def test_directory_views():
                 assert pe.VS_FIXEDFILEINFO[0].FileVersionMS == ref.VS_FIXEDFILEINFO[0].FileVersionMS
             if hasattr(ref, "DIRECTORY_ENTRY_TLS"):
                 assert pe.DIRECTORY_ENTRY_TLS.struct.AddressOfCallBacks == ref.DIRECTORY_ENTRY_TLS.struct.AddressOfCallBacks
+
+
+def test_read_only_constructor_parameters():
+    import inspect
+
+    reference = pytest.importorskip("pefile")
+    def parameters(cls):
+        return [(p.name, p.kind, p.default) for p in inspect.signature(cls).parameters.values()]
+
+    assert parameters(pefile.PE) == parameters(reference.PE)
+
+
+def test_delayed_export_view_limits(monkeypatch):
+    reference = pytest.importorskip("pefile")
+    path = "testfiles/manatest2.exe"
+    monkeypatch.setattr(pefile, "fast_load", True)
+    image = pefile.PE(path, max_symbol_exports=0)
+    assert not hasattr(image, "DIRECTORY_ENTRY_EXPORT")
+    image.full_load()
+    assert image.DIRECTORY_ENTRY_EXPORT.symbols == reference.PE(path, max_symbol_exports=0).DIRECTORY_ENTRY_EXPORT.symbols
+    assert len(image.native.exports) == 1
+    assert any("Export view limit" in warning for warning in image.get_warnings())
+    eager = pefile.PE(path, fast_load=False)
+    assert len(eager.DIRECTORY_ENTRY_EXPORT.symbols) == 1
+
+
+def test_repeated_ordinal_limit_preserves_native_entries():
+    import struct
+
+    reference = pytest.importorskip("pefile")
+    data = bytearray(Path("testfiles/manatest2.exe").read_bytes())
+    original = pefile.PE(data=data)
+    header = original.DIRECTORY_ENTRY_EXPORT.struct
+    pos = original.sections[-1].PointerToRawData + 16
+    struct.pack_into("<III", data, header.get_field_absolute_offset("NumberOfFunctions"),
+                     4, 0, original.get_rva_from_offset(pos))
+    struct.pack_into("<4I", data, pos, 4096, 4096, 4096, 4100)
+    image = pefile.PE(data=data, max_repeated_symbol=2)
+    ref = reference.PE(data=bytes(data), max_repeated_symbol=2)
+    assert len(image.DIRECTORY_ENTRY_EXPORT.symbols) == len(ref.DIRECTORY_ENTRY_EXPORT.symbols) == 2
+    assert len(image.native.exports) == 4
+
+
+def test_module_helpers():
+    reference = pytest.importorskip("pefile")
+    for value in (0, 1, 2, 3, 512):
+        assert pefile.power_of_two(value) == reference.power_of_two(value)
+    assert pefile.count_zeroes(b"\0a\0") == 2
+    table = pefile.two_way_dict([("A", 1), ("B", 2)])
+    assert table["A"] == 1 and table[2] == "B"
+    assert pefile.retrieve_flags(table, "B") == reference.retrieve_flags(table, "B")

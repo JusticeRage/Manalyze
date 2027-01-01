@@ -188,7 +188,15 @@ Use the compatibility module without installing the upstream Python package::
 respectively. Invalid PE data raises ``PEFormatError``. The compatibility
 view keeps a file snapshot in memory. ``fast_load=True`` defers creation
 of Python directory views until ``parse_data_directories(directories=[...])``
-or ``full_load()``. ManaPE still parses the image on construction.
+or ``full_load()``. Omitting ``fast_load`` uses the module setting, initially
+false. ManaPE still parses the image on construction.
+
+The constructor also accepts ``max_symbol_exports`` (8192) and
+``max_repeated_symbol`` (120). The Python export view counts distinct
+name/address pairs and ordinal-only addresses separately. It stops each
+group at its first limit and records a warning. A named pair can occur
+ten times, while ``max_repeated_symbol`` controls repetitions of an
+ordinal-only address. These view limits leave ``pe.native.exports`` intact.
 
 The interface includes DOS, NT, file and optional headers, sections,
 field offsets, normal, delay and bound imports, exports, resource and
@@ -261,7 +269,10 @@ The two interfaces expose different conventions where scripts depend on them.
 Compatibility limits
 --------------------
 
-The reference for differential tests is pefile 2024.8.26. Diagnostic
+Tests compare public read-only method signatures on ``PE``, ``Structure``
+and ``SectionStructure`` against pefile 2024.8.26. Use the structures
+returned by a parsed PE. Direct construction of standalone structures,
+module-level helpers and language tables have different coverage. Diagnostic
 messages reflect ManaPE's parser. Text formatting and some nested dump
 fields, including resource language labels and version metadata, differ.
 AMD64 exception parsing skips padding and function ranges that are empty,
@@ -517,6 +528,7 @@ Methods:
 - ``get_bytes_at_offset(offset, size)``: read bytes at a file offset or return ``None``.
 - ``imported_dlls()``: list of imported DLL names.
 - ``imported_functions(dll)``: list of imported functions for a DLL.
+- ``count_imported_functions()`` counts distinct imported function names across DLLs.
 - ``find_imported_dlls(regex, case_sensitive=False)``: regex search on DLL names.
 - ``find_imports(function_regex, dll_regex=None, case_sensitive=False)``:
   regex search on import names.
