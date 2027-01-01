@@ -6,6 +6,7 @@ import manalyze as m
 def test_parse_imports() -> None:
     pe = m.PE("testfiles/manatest.exe")
     dlls = pe.imported_dlls()
+    assert pe.count_imported_functions() == 56
     assert len(dlls) == 8
     assert dlls == [
         "KERNEL32.dll",

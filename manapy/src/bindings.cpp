@@ -860,6 +860,7 @@ PYBIND11_MODULE(_manalyze, m)
 			return out;
 		})
 		.def("imported_dlls", [](const mana::PE& pe) { return string_list(pe.get_imported_dlls()); })
+		.def("count_imported_functions", &mana::PE::count_imported_functions)
 		.def("imported_functions", [](const mana::PE& pe, const std::string& dll) {
 			return string_list(pe.get_imported_functions(dll));
 		})
