@@ -215,9 +215,10 @@ private:
 		auto ioh = pe.get_image_optional_header();
 		auto sections = pe.get_sections();
 
-		if (ioh) {
-			res->entrypoint = ioh->AddressOfEntryPoint;
-		}
+		// Both scan paths see raw file bytes. Never anchor a missing or
+		// unmapped entry point to the DOS header at offset zero.
+		const auto ep = ioh && ioh->AddressOfEntryPoint ? pe.rva_to_offset(ioh->AddressOfEntryPoint) : 0;
+		res->entrypoint = ep ? ep : UINT32_MAX;
 
 		if (sections == nullptr)
 		{

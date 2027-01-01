@@ -18,7 +18,8 @@ Supported commands
 
 All scripts relying on Manalyze's PE module must start by importing it with the ``import "manape"`` directive.
 
-* The entry point of the executable is designated by ``manape.ep``.
+* ``manape.ep`` is the entry point's raw file offset. It is ``0xffffffff``
+  when the entry point is absent or has no file backing.
 * The number of sections is exposed through ``manape.num_sections``.
 * For each section, you can access the start address and the size with ``manape.section[i].start`` and ``manape.section[i].size``, ``i`` being the zero-based index of the section.
 * You can scan the ``VERSION_INFO`` resource with ``manape.version_info.start`` and ``manape.version_info.size``.
