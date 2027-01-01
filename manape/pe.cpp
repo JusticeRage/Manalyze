@@ -936,6 +936,7 @@ bool PE::_parse_debug()
 		memset(debug.get(), 0, size);
 		if (size != fread(debug.get(), 1, size, _file_handle.get()))
 		{
+			_directory_issue("unreadable debug entry", {}, *_directory_info[IMAGE_DIRECTORY_ENTRY_DEBUG].offset + i * size);
 			PRINT_ERROR << "Could not read the DEBUG_DIRECTORY_ENTRY" << DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
 		}
@@ -962,7 +963,10 @@ bool PE::_parse_debug()
 			}
 			payload_budget -= length;
 			auto data = get_bytes_at_offset(offset, length);
-			if (!data || data->size() != length) continue;
+			if (!data || data->size() != length) {
+				_directory_issue("unreadable debug payload", {}, offset);
+				continue;
+			}
 			auto word = [&](size_t pos) {
 				std::uint32_t value;
 				memcpy(&value, data->data() + pos, sizeof(value));
@@ -984,6 +988,7 @@ bool PE::_parse_debug()
 					const auto first = data->begin() + pos + 8;
 					const auto end = std::find(first, data->end(), 0);
 					if (end == data->end()) {
+						_directory_issue("unterminated POGO section name", {}, offset + pos + 8);
 						PRINT_WARNING << "Unterminated POGO section name" << std::endl;
 						break;
 					}
@@ -991,6 +996,8 @@ bool PE::_parse_debug()
 						std::string(first, end)});
 					pos = (static_cast<size_t>(end - data->begin()) + 4) & ~size_t(3);
 				}
+				if (pos + 9 <= length && debug->Contributions.size() == 16384)
+					_directory_issue("POGO record limit reached", {}, offset + pos, true);
 			}
 			continue;
 		}
@@ -1014,6 +1021,7 @@ bool PE::_parse_debug()
 			std::uint32_t signature = 0;
 			if (fread(&signature, 1, sizeof(signature), _file_handle.get()) != sizeof(signature))
 			{
+				_directory_issue("unreadable CodeView signature", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid CodeView debug entry."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1041,6 +1049,7 @@ bool PE::_parse_debug()
 			if (fread(fixed_data, 1, remaining_fixed_size, _file_handle.get()) != remaining_fixed_size ||
 				!read_bounded_ascii_string(_file_handle.get(), debug->SizeofData - fixed_size, filename))
 			{
+				_directory_issue("invalid CodeView header or filename", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid CodeView debug entry."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1069,6 +1078,7 @@ bool PE::_parse_debug()
 			if (debug->SizeofData < misc_size || data_offset > _file_size ||
 				debug->SizeofData > _file_size - data_offset)
 			{
+				_directory_issue("invalid MISC payload bounds", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_DEBUG_MISC bounds." << DEBUG_INFO_INSIDEPE << std::endl;
 				CAPPED_LOGGING_END
@@ -1079,6 +1089,7 @@ bool PE::_parse_debug()
 			if (fseek(_file_handle.get(), debug->PointerToRawData, SEEK_SET) ||
 				misc_size != fread(&misc, 1, misc_size, _file_handle.get()))
 			{
+				_directory_issue("unreadable MISC payload", {}, data_offset);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Could not read IMAGE_DEBUG_MISC information." << DEBUG_INFO_INSIDEPE << std::endl;
 				CAPPED_LOGGING_END
@@ -1090,6 +1101,7 @@ bool PE::_parse_debug()
 			if (misc.Length < misc_size + minimum_string_size || misc.Length > debug->SizeofData ||
 				(is_unicode && (misc.Length - misc_size) % 2 != 0))
 			{
+				_directory_issue("invalid MISC payload length", {}, data_offset + 4);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_DEBUG_MISC Length." << DEBUG_INFO_INSIDEPE << std::endl;
 				CAPPED_LOGGING_END
@@ -1102,6 +1114,7 @@ bool PE::_parse_debug()
 				read_bounded_ascii_string(_file_handle.get(), string_size, misc.DbgFile);
 			if (!valid_string)
 			{
+				_directory_issue("invalid MISC string", {}, data_offset + misc_size);
 				CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_DEBUG_MISC string." << DEBUG_INFO_INSIDEPE << std::endl;
 				CAPPED_LOGGING_END
@@ -1303,11 +1316,13 @@ bool PE::_reach_directory(int directory, std::uint64_t minimum_size,
 	}
 	else if (entry.Size == 0) // Weird, but continue anyway.
 	{
+		_directory_issue("zero directory size", entry.VirtualAddress);
 		PRINT_WARNING << "directory " << directory << " has a size of 0! This PE may have been manually crafted!"
 					  << DEBUG_INFO_INSIDEPE << std::endl;
 	}
 	else if (entry.VirtualAddress == 0)
 	{
+		_directory_issue("missing directory RVA", 0);
 		PRINT_ERROR << "Invalid " << name << " RVA: 0 with a non-null size."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return false;
@@ -1372,6 +1387,12 @@ bool PE::_parse_directories(detail::WorkBudget& rich_budget,
 		if (!info.offset || incomplete || info.status == directory_status::partial)
 			info.status = count ? directory_status::partial : directory_status::invalid;
 		else info.status = count ? directory_status::parsed : directory_status::empty;
+		if ((info.status == directory_status::partial || info.status == directory_status::invalid) &&
+			info.reason.empty()) {
+			info.reason = info.offset ? "incomplete directory data" : "directory has no file backing";
+			if (index != IMAGE_DIRECTORY_ENTRY_SECURITY) info.problem_rva = _ioh->directories[index].VirtualAddress;
+			info.problem_offset = info.offset;
+		}
 	};
 	finish(IMAGE_DIRECTORY_ENTRY_IMPORT, _imports.size() - _delay_tables.size());
 	finish(IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, _delay_tables.size());
@@ -1409,6 +1430,7 @@ bool PE::_parse_exports()
 
 	if (ied_size != fread(&ied, 1, ied_size, _file_handle.get()))
 	{
+		_directory_issue("unreadable export header", _ioh->directories[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
 		PRINT_ERROR << "Could not read the IMAGE_EXPORT_DIRECTORY." << std::endl;
 		return false;
 	}
@@ -1418,6 +1440,7 @@ bool PE::_parse_exports()
 
 	_directory_info[IMAGE_DIRECTORY_ENTRY_EXPORT].declared_slots = ied.NumberOfFunctions;
 	if (_ied->Characteristics != 0) {
+		_directory_issue("reserved export characteristics are nonzero", {}, ied.FileOffset);
 		PRINT_WARNING << "IMAGE_EXPORT_DIRECTORY field Characteristics is reserved and should be 0!"
 					  << DEBUG_INFO_INSIDEPE << std::endl; // TODO: Move to structural plugin?
 	}
@@ -1455,6 +1478,7 @@ bool PE::_parse_exports()
 		pexported_function ex = std::make_shared<exported_function>();
 		if (4 != fread(&(ex->Address), 1, 4, _file_handle.get()))
 		{
+			_directory_issue("unreadable export address", {}, functions_offset + 4ULL*i);
 			PRINT_ERROR << "Could not read an exported function's address."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 			return true;
@@ -1462,6 +1486,7 @@ bool PE::_parse_exports()
 		const std::uint64_t ordinal = static_cast<std::uint64_t>(_ied->Base) + i;
 		if (ordinal > std::numeric_limits<std::uint32_t>::max())
 		{
+			_directory_issue("export ordinal overflow", {}, functions_offset + 4ULL*i);
 			PRINT_ERROR << "Export ordinal cannot be represented."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 			break;
@@ -1480,6 +1505,7 @@ bool PE::_parse_exports()
 			ex->ForwardOffset = offset;
 			if (!offset || !utils::read_string_at_offset(_file_handle.get(), offset, ex->ForwardName))
 			{
+				_directory_issue("invalid forwarded export name", ex->Address);
 				PRINT_ERROR << "Could not read a forwarded export name." << DEBUG_INFO_INSIDEPE << std::endl;
 				return true;
 			}
@@ -1536,23 +1562,27 @@ bool PE::_parse_exports()
 	}
 	if (fseek(_file_handle.get(), static_cast<long>(names_offset), SEEK_SET))
 	{
+		_directory_issue("unreachable export name table", {}, names_offset);
 		PRINT_ERROR << "Could not reach exported function's name table." << DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 
 	if (_ied->NumberOfNames * sizeof(std::uint32_t) != fread(names.data(), 1, _ied->NumberOfNames * sizeof(std::uint32_t), _file_handle.get()))
 	{
+		_directory_issue("unreadable export name table", {}, names_offset);
 		PRINT_ERROR << "Could not read an exported function's name address." << DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 
 	if (fseek(_file_handle.get(), static_cast<long>(ords_offset), SEEK_SET))
 	{
+		_directory_issue("unreachable export ordinal table", {}, ords_offset);
 		PRINT_ERROR << "Could not reach exported functions NameOrdinals table." << DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 	if (_ied->NumberOfNames * sizeof(std::uint16_t) != fread(ords.data(), 1, _ied->NumberOfNames * sizeof(std::uint16_t), _file_handle.get()))
 	{
+		_directory_issue("unreadable export ordinal table", {}, ords_offset);
 		PRINT_ERROR << "Could not read an exported function's name ordinal." << DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
@@ -1561,14 +1591,24 @@ bool PE::_parse_exports()
 	std::vector<pexported_function> symbols;
 	for (size_t i = 0; i < names.size(); ++i) {
 		offset = rva_to_offset(names[i]);
-		if (ords[i] >= slots.size() || !slots[ords[i]]->Address || !offset) continue;
+		if (ords[i] >= slots.size()) {
+			_directory_issue("export ordinal outside address table", {}, ords_offset + 2*i);
+			continue;
+		}
+		if (!slots[ords[i]]->Address) continue;
+		if (!offset) {
+			_directory_issue("export name has no file backing", names[i], names_offset + 4*i);
+			continue;
+		}
 		auto& slot = slots[ords[i]];
 		std::string name;
 		// An empty string still occupies a name-table slot.
 		if (offset >= _file_size || offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 			fseek(_file_handle.get(), static_cast<long>(offset), SEEK_SET) ||
-			!read_bounded_ascii_string(_file_handle.get(), std::min<std::uint64_t>(_file_size - offset, 4096), name))
+			!read_bounded_ascii_string(_file_handle.get(), std::min<std::uint64_t>(_file_size - offset, 4096), name)) {
+			_directory_issue("unreadable or unterminated export name", names[i], offset);
 			continue;
+		}
 		auto symbol = slot->NameOffset ? std::make_shared<exported_function>(*slot) : slot;
 		symbol->Name = std::move(name);
 		symbol->OrdinalOffset = ords_offset + 2*i;
@@ -1597,6 +1637,7 @@ bool PE::_parse_relocations()
 	const auto& directory = _ioh->directories[IMAGE_DIRECTORY_ENTRY_BASERELOC];
 	const auto available = _file_span(directory.VirtualAddress).size;
 	if (directory.Size > available) {
+		_directory_issue("relocation directory exceeds file-backed data", directory.VirtualAddress + available);
 		PRINT_WARNING << "Truncated relocation directory." << std::endl;
 	}
 	auto remaining_size = std::min<std::uint64_t>(directory.Size, available);
@@ -1605,6 +1646,7 @@ bool PE::_parse_relocations()
 	{
 		if (remaining_size < header_size)
 		{
+			_directory_issue("incomplete relocation block header", std::uint64_t(directory.VirtualAddress) + directory.Size - remaining_size);
 			PRINT_ERROR << "Invalid IMAGE_BASE_RELOCATION BlockSize." << DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
 		}
@@ -1615,6 +1657,7 @@ bool PE::_parse_relocations()
 		memset(reloc.get(), 0, header_size);
 		if (header_size != fread(reloc.get(), 1, header_size, _file_handle.get()) || reloc->BlockSize > remaining_size)
 		{
+			_directory_issue("unreadable or oversized relocation block", {}, reloc->FileOffset);
 			PRINT_ERROR << "Could not read an IMAGE_BASE_RELOCATION!" << DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
 		}
@@ -1627,6 +1670,7 @@ bool PE::_parse_relocations()
 		if (reloc->BlockSize < header_size ||
 			(reloc->BlockSize - header_size) % sizeof(std::uint16_t) != 0)
 		{
+			_directory_issue("invalid relocation block size", {}, reloc->FileOffset + 4);
 			PRINT_ERROR << "Invalid IMAGE_BASE_RELOCATION BlockSize." << DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
 		}
@@ -1637,6 +1681,7 @@ bool PE::_parse_relocations()
 			std::uint16_t type_or_offset = 0;
 			if (sizeof(std::uint16_t) != fread(&type_or_offset, 1, sizeof(std::uint16_t), _file_handle.get()))
 			{
+				_directory_issue("unreadable relocation entry", {}, reloc->FileOffset + header_size + 2ULL * i);
 				PRINT_ERROR << "Could not read an IMAGE_BASE_RELOCATION's TypeOrOffset!"
 							<< DEBUG_INFO_INSIDEPE << std::endl;
 				return false;
@@ -1688,16 +1733,19 @@ bool PE::_parse_tls()
 	}
 
 	bool diagnosed = false;
-	const auto diagnostics = [this, &diagnosed](detail::ParserDiagnostic diagnostic) {
+	const auto callback_field = *_directory_info[IMAGE_DIRECTORY_ENTRY_TLS].offset + (pe32_plus ? 24 : 12);
+	const auto diagnostics = [this, &diagnosed, callback_field](detail::ParserDiagnostic diagnostic) {
 		diagnosed = true;
 		switch (diagnostic) {
 		case detail::ParserDiagnostic::tls_callback_va_invalid:
+			_directory_issue("invalid TLS callback pointer", {}, callback_field);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Could not reach the TLS callback table."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
 			CAPPED_LOGGING_END
 			break;
 		case detail::ParserDiagnostic::tls_callback_unterminated:
+			_directory_issue("unterminated TLS callback table", {}, callback_field);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "TLS callback table is not null-terminated within mapped data."
 				<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -1721,6 +1769,7 @@ bool PE::_parse_tls()
 	if (result.directory) {
 		_tls = *result.directory;
 	} else if (!diagnosed) {
+		_directory_issue("unreadable TLS directory", _ioh->directories[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress);
 		PRINT_ERROR << "Could not read the IMAGE_TLS_DIRECTORY."
 			<< DEBUG_INFO_INSIDEPE << std::endl;
 	}
@@ -1769,6 +1818,7 @@ bool PE::_parse_config()
 	memset(&config, 0, sizeof(config));
 	if (sizeof(config.Size) != fread(&config.Size, 1, sizeof(config.Size), _file_handle.get()))
 	{
+		_directory_issue("unreadable load configuration size", _ioh->directories[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress);
 		PRINT_ERROR << "Could not read the IMAGE_LOAD_CONFIG_DIRECTORY."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 		return true; // Non fatal
@@ -1858,6 +1908,8 @@ bool PE::_parse_config()
 	{
 		if (!read_config_field(_file_handle.get(), field.destination, field.size,
 			effective_extent, read_bytes)) {
+			if (read_bytes + field.size <= effective_extent)
+				_directory_issue("unreadable load configuration field", {}, root_offset + read_bytes);
 			break;
 		}
 	}
@@ -1882,22 +1934,26 @@ bool PE::_parse_certificates()
 	constexpr std::uint64_t header_size = sizeof(std::uint32_t) + 2 * sizeof(std::uint16_t);
 
 	if (directory_offset == 0) {
+		if (remaining_bytes) _directory_issue("missing certificate file offset", {}, directory_offset);
 		return true;
 	}
 	if (directory_offset > _file_size || remaining_bytes > _file_size - directory_offset ||
 		directory_offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max()) ||
 		fseek(_file_handle.get(), static_cast<long>(directory_offset), SEEK_SET))
 	{
+		_directory_issue("certificate directory outside file", {}, directory_offset);
 		PRINT_WARNING << "The PE's certificate directory is outside the file." << DEBUG_INFO_INSIDEPE << std::endl;
 		return true;
 	}
 
 	while (remaining_bytes >= header_size)
 	{
+		const auto file_offset = directory_offset + (directory.Size - remaining_bytes);
 		pwin_certificate cert = std::make_shared<win_certificate>();
 		memset(cert.get(), 0, header_size);
 		if (header_size != fread(cert.get(), 1, header_size, _file_handle.get()))
 		{
+			_directory_issue("unreadable certificate header", {}, file_offset);
 			PRINT_WARNING << "Could not read a WIN_CERTIFICATE's header." << std::endl;
 			return true; // Recoverable error.
 		}
@@ -1908,11 +1964,13 @@ bool PE::_parse_certificates()
 		if (*nt::translate_to_flag(cert->CertificateType, nt::WIN_CERTIFICATE_TYPES) == "UNKNOWN" &&
 			*nt::translate_to_flag(cert->Revision, nt::WIN_CERTIFICATE_REVISIONS) == "UNKNOWN")
 		{
+			_directory_issue("unknown certificate type and revision", {}, file_offset + 4);
 			PRINT_WARNING << "The WIN_CERTIFICATE appears to be invalid." << DEBUG_INFO_INSIDEPE << std::endl;
 			return true; // Recoverable error.
 		}
 		else if (cert->CertificateType != WIN_CERT_TYPE_PKCS_SIGNED_DATA)
 		{
+			_directory_issue("unsupported certificate type", {}, file_offset + 6);
 			PRINT_WARNING << "Encountered a certificate of type " 
 						  << *nt::translate_to_flag(cert->CertificateType, nt::WIN_CERTIFICATE_TYPES)
 						  << ", but only WIN_CERT_TYPE_PKCS_SIGNED_DATA is supported by Windows!"
@@ -1920,14 +1978,13 @@ bool PE::_parse_certificates()
 			// Get the certificate data anyway.
 		}
 
-		const std::uint64_t certificate_start = directory.Size - remaining_bytes;
-		const std::uint64_t file_offset = directory_offset + certificate_start;
 		cert->FileOffset = file_offset;
 		const std::uint64_t padding = (8 - (cert->Length % 8)) % 8;
 		const std::uint64_t consumed = static_cast<std::uint64_t>(cert->Length) + padding;
 		if (cert->Length < header_size || consumed > remaining_bytes ||
 			consumed > _file_size - file_offset)
 		{
+			_directory_issue("invalid certificate length or padding", {}, file_offset);
 			PRINT_WARNING << "The WIN_CERTIFICATE and its alignment padding exceed the available certificate data."
 						  << DEBUG_INFO_INSIDEPE << std::endl;
 			return true;
@@ -1939,6 +1996,7 @@ bool PE::_parse_certificates()
 		}
 		catch (const std::exception& e)
 		{
+			_directory_issue("certificate allocation failed", {}, file_offset);
 			PRINT_ERROR << "Failed to allocate enough space for a certificate! (" << e.what() << ")"
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
@@ -1947,16 +2005,20 @@ bool PE::_parse_certificates()
 		if (payload_size != 0 &&
 			payload_size != fread(cert->Certificate.data(), 1, payload_size, _file_handle.get()))
 		{
+			_directory_issue("unreadable certificate payload", {}, file_offset + header_size);
 			PRINT_ERROR << "Could not read a WIN_CERTIFICATE's data."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
 			return false;
 		}
 		if (padding != 0 && fseek(_file_handle.get(), static_cast<long>(padding), SEEK_CUR)) {
+			_directory_issue("unreadable certificate padding", {}, file_offset + cert->Length);
 			return true;
 		}
 		remaining_bytes -= consumed;
 		_certificates.push_back(cert);
 	}
+	if (remaining_bytes || !directory.Size)
+		_directory_issue("incomplete certificate header", {}, directory_offset + directory.Size - remaining_bytes);
 
 	return true;
 }

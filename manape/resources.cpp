@@ -126,6 +126,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 		_file_span(_ioh->directories[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress);
 	if (!root_offset ||
 		relative_offset > std::numeric_limits<std::uint64_t>::max() - root_offset) {
+		_directory_issue("invalid resource directory offset", {}, root_offset);
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY relative offset."
 			<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -151,6 +152,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 	dir.Entries.clear();
 	if (size != fread(&dir, 1, size, _file_handle.get()))
 	{
+		_directory_issue("unreadable resource directory", {}, target);
 		CAPPED_LOGGING_ERROR
 		PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DIRECTORY." << DEBUG_INFO_INSIDEPE << std::endl;
 		CAPPED_LOGGING_END
@@ -179,6 +181,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 
 	if (dir.Characteristics != 0)
 	{
+		_directory_issue("nonzero reserved resource characteristics", {}, target);
 		CAPPED_LOGGING_WARNING
 		PRINT_WARNING << "An IMAGE_RESOURCE_DIRECTORY's characteristics should always be 0. The PE may have been manually edited." << DEBUG_INFO_INSIDEPE << std::endl;
 		CAPPED_LOGGING_END
@@ -192,6 +195,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 		memset(entry.get(), 0, size);
 		if (size != fread(entry.get(), 1, size, _file_handle.get()))
 		{
+			_directory_issue("unreadable resource entry", {}, entry->FileOffset);
 			CAPPED_LOGGING_ERROR
 			PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DIRECTORY_ENTRY." << DEBUG_INFO_INSIDEPE << std::endl;
 			CAPPED_LOGGING_END
@@ -204,6 +208,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 			const std::uint64_t name_relative_offset = entry->NameOrId & 0x7fffffffu;
 			const long next_entry_offset = ftell(_file_handle.get());
 			if (next_entry_offset < 0) {
+				_directory_issue("unavailable resource entry position", {}, entry->FileOffset);
 				PRINT_ERROR << "Could not locate the next IMAGE_RESOURCE_DIRECTORY_ENTRY."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 				return resource_directory_result::read_error;
@@ -213,6 +218,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 			std::uint64_t name_offset = 0;
 			if (name_relative_offset > std::numeric_limits<std::uint64_t>::max() - root_offset)
 			{
+				_directory_issue("invalid resource name offset", {}, entry->FileOffset);
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY_ENTRY name offset."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -226,6 +232,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 				(name_offset > std::numeric_limits<unsigned int>::max() ||
 				!fits_file_range(name_offset, sizeof(std::uint16_t), limit) ||
 				!seek_absolute(_file_handle.get(), name_offset))) {
+				_directory_issue("resource name outside directory", {}, name_offset);
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Invalid IMAGE_RESOURCE_DIRECTORY_ENTRY name bounds."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -243,6 +250,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 					static_cast<unsigned int>(name_offset), entry->NameStr, true))) {
 				if (2u * name_length > name_bytes)
 					_directory_issue("resource name budget exhausted", {}, name_offset, true);
+				_directory_issue("unreadable resource name", {}, name_offset);
 				CAPPED_LOGGING_ERROR
 				PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DIRECTORY_ENTRY's name."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -251,6 +259,7 @@ PE::resource_directory_result PE::_read_image_resource_directory(image_resource_
 			}
 			if (!fits_file_range(saved_offset, 0, _file_size) ||
 				!seek_absolute(_file_handle.get(), saved_offset)) {
+				_directory_issue("invalid next resource entry position", {}, saved_offset);
 				PRINT_ERROR << "Could not restore the next IMAGE_RESOURCE_DIRECTORY_ENTRY."
 					<< DEBUG_INFO_INSIDEPE << std::endl;
 				return resource_directory_result::read_error;
@@ -343,6 +352,7 @@ bool PE::_parse_resources()
 					static_cast<std::uint64_t>((*it3)->OffsetToData & 0x7fffffffu);
 				if (data_entry_rva > std::numeric_limits<std::uint32_t>::max())
 				{
+					_directory_issue("resource data entry RVA overflow", {}, (*it3)->FileOffset + 4);
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY relative RVA."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -356,6 +366,7 @@ bool PE::_parse_resources()
 					available < IMAGE_RESOURCE_DATA_ENTRY_SIZE ||
 					!seek_absolute(_file_handle.get(), data_entry_offset))
 				{
+					_directory_issue("invalid resource data entry bounds", data_entry_rva);
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY bounds."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -366,6 +377,7 @@ bool PE::_parse_resources()
 
 				if (IMAGE_RESOURCE_DATA_ENTRY_SIZE != fread(&entry, 1, IMAGE_RESOURCE_DATA_ENTRY_SIZE, _file_handle.get()))
 				{
+					_directory_issue("unreadable resource data entry", data_entry_rva, data_entry_offset);
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Could not read an IMAGE_RESOURCE_DATA_ENTRY." << DEBUG_INFO_INSIDEPE << std::endl;
 					CAPPED_LOGGING_END
@@ -412,6 +424,7 @@ bool PE::_parse_resources()
 				// tail has a mapping but cannot supply any resource bytes.
 				if (!payload.size && !get_section_by_rva(entry.OffsetToData))
 				{
+					_directory_issue("resource payload uses a direct file offset", entry.OffsetToData, data_entry_offset);
 					CAPPED_LOGGING_WARNING
 					PRINT_WARNING << "Could not locate the section containing resource ";
 					if (id) {
@@ -434,6 +447,7 @@ bool PE::_parse_resources()
 				}
 				if (payload_offset > std::numeric_limits<std::uint32_t>::max() ||
 					!fits_file_range(payload_offset, entry.Size, _file_size)) {
+					_directory_issue("invalid resource payload bounds", entry.OffsetToData, data_entry_offset);
 					CAPPED_LOGGING_ERROR
 					PRINT_ERROR << "Invalid IMAGE_RESOURCE_DATA_ENTRY payload bounds."
 						<< DEBUG_INFO_INSIDEPE << std::endl;
@@ -445,6 +459,7 @@ bool PE::_parse_resources()
 				pResource res;
 				if (entry.Size == 0)
 				{
+					_directory_issue("empty resource payload", entry.OffsetToData, data_entry_offset + 4);
 					CAPPED_LOGGING_WARNING
 					if (r_name != "") {
 						PRINT_WARNING << "Resource " << r_name << " has a size of 0!" << DEBUG_INFO_INSIDEPE << std::endl;
@@ -460,6 +475,7 @@ bool PE::_parse_resources()
 				// The tree preserves aliases. The flat API exposes each payload once.
 				if (!payloads.emplace(offset, entry.Size).second) {
 					if (!warned_duplicate) {
+						_directory_issue("duplicate resource payload", entry.OffsetToData, data_entry_offset);
 						PRINT_WARNING << "The PE contains duplicate resources." << DEBUG_INFO_INSIDEPE << std::endl;
 						warned_duplicate = true;
 					}

@@ -672,3 +672,56 @@ def test_zero_size_pe32_config_retains_only_the_complete_legacy_prefix():
     assert not hasattr(cfg, "SEHandlerTable")
     struct.pack_into("<I", data, slot + 4, 60)
     assert m.PE.from_bytes(data).load_config is None
+
+
+def test_malformed_relocation_identifies_block_size_field():
+    data, pe = image()
+    pos = pe.native.directory_info[5]["offset"]
+    struct.pack_into("<I", data, pos + 4, 9)
+    state = m.PE.from_bytes(data).directory_info[5]
+    assert state["status"] == "invalid"
+    assert state["problem_offset"] == pos + 4
+    assert state["reason"] == "invalid relocation block size"
+
+
+def test_invalid_tls_pointer_identifies_field_and_keeps_header():
+    data, pe = image()
+    field = pe.native.directory_info[9]["offset"] + 24
+    struct.pack_into("<Q", data, field, 1)
+    state = m.PE.from_bytes(data).directory_info[9]
+    assert state["status"] == "partial" and state["records"] == 1
+    assert state["problem_offset"] == field
+    assert state["reason"] == "invalid TLS callback pointer"
+
+
+def test_short_certificate_tail_is_reported_as_file_offset():
+    data, pe = image()
+    start = len(data)
+    struct.pack_into("<II", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[4].get_file_offset(), start, 19)
+    data.extend(struct.pack("<IHH8s3s", 16, 0x200, 2, b"example!", b"end"))
+    state = m.PE.from_bytes(data).directory_info[4]
+    assert state["status"] == "partial" and state["records"] == 1
+    assert state["problem_offset"] == start + 16 and state["problem_rva"] is None
+    assert state["reason"] == "incomplete certificate header"
+
+
+def test_bad_export_ordinal_preserves_unnamed_exports():
+    data = bytearray(Path("testfiles/manatest2.exe").read_bytes())
+    pe = pefile.PE(data=data)
+    pos = pe.get_offset_from_rva(pe.DIRECTORY_ENTRY_EXPORT.struct.AddressOfNameOrdinals)
+    struct.pack_into("<H", data, pos, 65535)
+    parsed = m.PE.from_bytes(data)
+    state = parsed.directory_info[0]
+    assert state["status"] == "partial" and parsed.exports
+    assert state["reason"] == "export ordinal outside address table"
+    assert state["problem_offset"] == pos
+
+
+def test_short_bound_import_has_a_reason():
+    data, pe = image()
+    section = pe.sections[0]
+    struct.pack_into("<II", data, pe.OPTIONAL_HEADER.DATA_DIRECTORY[11].get_file_offset(),
+                     section.VirtualAddress, 7)
+    state = m.PE.from_bytes(data).directory_info[11]
+    assert state["status"] == "invalid" and state["problem_offset"] == section.PointerToRawData
+    assert state["reason"] == "incomplete bound import descriptor"

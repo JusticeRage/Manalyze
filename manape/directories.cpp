@@ -319,6 +319,8 @@ void PE::_parse_extended_directories()
     _active_directory = IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT;
     _diagnostic_code = "bound_imports";
     const auto bound = directory(IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT);
+    if (bound.size && bound.size < 8)
+        _directory_issue("incomplete bound import descriptor", {}, bound.offset);
     if (bound.size) {
         // Name offsets are 16-bit. Limit both the number of records and name length.
         auto bytes = get_bytes_at_offset(bound.offset, std::min<std::uint64_t>(bound.size, 65536 + 256));
@@ -341,11 +343,13 @@ void PE::_parse_extended_directories()
         while (bytes && pos + 8 <= bytes->size() && read<std::uint64_t>(*bytes, pos)) {
             bound_module item;
             if (!module(item) || item.count > (bytes->size() - pos) / 8) {
+                _directory_issue("invalid bound import descriptor", {}, item.offset);
                 PRINT_WARNING << "Invalid bound import descriptor" << std::endl;
                 break;
             }
             item.forwarders.resize(item.count);
             if (!std::all_of(item.forwarders.begin(), item.forwarders.end(), module)) {
+                _directory_issue("invalid bound import forwarder", {}, bound.offset + pos - 8);
                 PRINT_WARNING << "Invalid bound import forwarder" << std::endl;
                 break;
             }
@@ -515,6 +519,7 @@ void PE::_parse_extended_directories()
         const auto va = _config->DynamicValueRelocTable;
         if (!va || va < opt.ImageBase) {
             if (index || va) {
+                _directory_issue("invalid dynamic relocation location", {}, _config->FileOffset);
                 PRINT_WARNING << "Invalid dynamic relocation location" << std::endl;
             }
             return;
@@ -553,6 +558,7 @@ void PE::_parse_extended_directories()
         budget -= size;
         dynamic_relocation record{table.offset + 8 + pos, symbol, size, prefix, version, {}, {}, {}};
         if (!decode_fixups(*bytes, table.offset + 8, pos + prefix, record)) {
+            _directory_issue("invalid dynamic relocation payload", {}, table.offset + 8 + pos + prefix);
             CAPPED_LOGGING_WARNING
                 PRINT_WARNING << "Invalid dynamic relocation payload" << std::endl;
             CAPPED_LOGGING_END
