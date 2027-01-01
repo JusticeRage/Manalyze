@@ -348,7 +348,18 @@ public:
 	PEiDPlugin() : YaraPlugin("yara_rules/peid.yara") {}
 
 	pResult analyze(const mana::PE& pe) override {
-		return scan(pe, "PEiD Signature:", SUSPICIOUS, "packer_name");
+		_rule_file = "yara_rules/peid.yara";
+		auto legacy = scan(pe, "PEiD Signature:", SUSPICIOUS, "packer_name");
+		_rule_file = "yara_rules/protectors.yara";
+		auto protectors = scan(pe, "Protector signature:", SUSPICIOUS, "packer_name");
+		if (protectors->is_empty()) {
+			return legacy;
+		}
+		if (!legacy->is_empty()) {
+			protectors->merge(*legacy);
+			protectors->set_summary("Protector and PEiD signatures:");
+		}
+		return protectors;
 	}
 
 	std::shared_ptr<std::string> get_id() const override {
@@ -356,7 +367,7 @@ public:
 	}
 
 	std::shared_ptr<std::string> get_description() const override {
-		return std::make_shared<std::string>("Returns the PEiD signature of the binary.");
+		return std::make_shared<std::string>("Checks PEiD and protector signatures.");
 	}
 };
 

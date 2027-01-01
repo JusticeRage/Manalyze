@@ -4,6 +4,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
+import manalyze as m
+from manalyze import pefile
+
 
 def test_yara_entry_point(tmp_path):
     rules = tmp_path / "yara_rules"
@@ -20,6 +25,7 @@ rule entry {
         $marker at manape.ep or $header at manape.ep
 }
 """)
+    (rules / "protectors.yara").write_text("rule empty { condition: false }")
     # Data paths and compiled rule caches are process-wide.
     subprocess.run([sys.executable, "-c", """
 from pathlib import Path
@@ -42,3 +48,22 @@ for address, expected in [(rva, True), (rva + 1, False), (0, False), (0x2FFF, Fa
     for image in (m.PE(str(path)), m.PE.from_bytes(data)):
         assert bool(image.analyze("peid")) == expected, address
 """, str(tmp_path)], check=True, env=dict(os.environ, MANALYZE_DATA_DIR=str(tmp_path)))
+
+
+@pytest.mark.parametrize("stub", [
+    "83ec045053e801000000cc5889c3402d112233442d556677880599aabbcc803bcc7501c60300",
+    "83ec045053e801000000cc588bd840",
+    "4883ec085053e801000000cc584889c348ffc0482d11223344482d55667788480599aabbcc803bcc7501c60300",
+])
+def test_oreans_signature_only_at_entry_point(tmp_path, stub):
+    data = bytearray(Path("testfiles/manatest3.exe").read_bytes())
+    pe = pefile.PE(data=data, fast_load=True)
+    offset = pe.get_offset_from_rva(pe.OPTIONAL_HEADER.AddressOfEntryPoint)
+    marker = bytes.fromhex(stub)
+    for shift in (0, 1):
+        data[offset:offset + len(marker) + 1] = marker + b"\0" if not shift else b"\0" + marker
+        path = tmp_path / f"loader-{shift}.exe"
+        path.write_bytes(data)
+        results = m.PE.from_bytes(data).analyze("peid")
+        assert m.PE(str(path)).analyze("peid") == results
+        assert any("Oreans Themida / WinLicense 2.x" in r.information.values() for r in results) == (shift == 0)
