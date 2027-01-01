@@ -59,6 +59,7 @@ const std::vector<std::string> common_names = {
 	".tls",
 	".sxdata", // Apparently related to SafeSEH.
 	".gfids",
+	".gxfg",
 	".00cfg",
 	".code",
 	"CODE",
