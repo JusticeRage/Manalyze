@@ -309,8 +309,11 @@ def test_multiple_delay_descriptors():
 def test_invalid_export_address_table():
     data = bytearray(Path("testfiles/manatest2.exe").read_bytes())
     desc = pefile.PE(data=data).DIRECTORY_ENTRY_EXPORT.struct
+    struct.pack_into("<I", data, desc.get_field_absolute_offset("Characteristics"), 1)
+    assert m.PE.from_bytes(data).directory_info[0]["reason"] == "reserved export characteristics are nonzero"
     struct.pack_into("<I", data, desc.get_field_absolute_offset("NumberOfFunctions"), 0xffffffff)
     parsed = pefile.PE(data=data)
+    assert parsed.native.directory_info[0]["reason"] == "export address table exceeds file-backed data"
     assert not parsed.native.has_export_directory
     assert not hasattr(parsed, "DIRECTORY_ENTRY_EXPORT")
     assert any("export address table extent" in warning for warning in parsed.get_warnings())

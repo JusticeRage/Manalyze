@@ -1372,6 +1372,9 @@ bool PE::_parse_directories(detail::WorkBudget& rich_budget,
 	};
 	run(IMAGE_DIRECTORY_ENTRY_IMPORT, "imports", &PE::_parse_imports);
 	run(IMAGE_DIRECTORY_ENTRY_EXPORT, "exports", &PE::_parse_exports);
+	// A reserved-field warning should never hide the failed table or symbol.
+	if (_ied && _ied->Characteristics)
+		_directory_issue("reserved export characteristics are nonzero", {}, _ied->FileOffset);
 	run(IMAGE_DIRECTORY_ENTRY_RESOURCE, "resources", &PE::_parse_resources);
 	run(IMAGE_DIRECTORY_ENTRY_DEBUG, "debug", &PE::_parse_debug);
 	run(IMAGE_DIRECTORY_ENTRY_BASERELOC, "relocations", &PE::_parse_relocations);
@@ -1440,7 +1443,6 @@ bool PE::_parse_exports()
 
 	_directory_info[IMAGE_DIRECTORY_ENTRY_EXPORT].declared_slots = ied.NumberOfFunctions;
 	if (_ied->Characteristics != 0) {
-		_directory_issue("reserved export characteristics are nonzero", {}, ied.FileOffset);
 		PRINT_WARNING << "IMAGE_EXPORT_DIRECTORY field Characteristics is reserved and should be 0!"
 					  << DEBUG_INFO_INSIDEPE << std::endl; // TODO: Move to structural plugin?
 	}
