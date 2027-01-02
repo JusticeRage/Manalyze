@@ -1,6 +1,8 @@
 name: Release Builds
 
 on:
+  push:
+    branches: [master]
   release:
     types: [published]
   workflow_dispatch:
@@ -28,15 +30,19 @@ jobs:
           - name: Linux x64
             runner: ubuntu-latest
             platform: linux
+            arch: x64
             archive_ext: tar.gz
-          - name: macOS x64
+          - name: macOS Arm64
             runner: macos-latest
             platform: macos
+            arch: arm64
             archive_ext: tar.gz
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.release_tag || github.sha }}
 
       - name: Resolve release tag
         id: release
@@ -49,7 +55,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ "$EVENT_NAME" = "release" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
+            version=$(cut -d '"' -f2 < <(grep '^#define MANALYZE_VERSION ' include/manalyze_version.h))
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$EVENT_NAME" = "release" ]; then
             tag="$RELEASE_TAG"
           else
             tag="$DISPATCH_TAG"
@@ -109,7 +119,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          extra_args=()
+          extra_args=("-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON")
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            extra_args+=('-DCMAKE_INSTALL_RPATH=$ORIGIN')
+          else
+            extra_args+=('-DCMAKE_INSTALL_RPATH=@loader_path')
+          fi
           if [ "${{ matrix.platform }}" = "macos" ]; then
             boost_prefix="$(brew --prefix boost)"
             openssl_prefix="$(brew --prefix openssl@3)"
@@ -175,7 +190,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
-          package_name="manalyze-${RELEASE_TAG}-${{ matrix.platform }}-x64"
+          package_name="manalyze-${RELEASE_TAG}-${{ matrix.platform }}-${{ matrix.arch }}"
           package_dir="dist/$package_name"
           package_bin="$package_dir"
           mkdir -p "$package_bin"
@@ -189,7 +204,14 @@ jobs:
           find "$package_bin" -maxdepth 1 -type f \( -name '*.so' -o -name '*.dylib' \) | grep .
           find "$package_bin" -maxdepth 1 -type f | grep 'plugin_virustotal'
           test -f "$package_bin/manalyze.conf"
-          test -d "$package_bin/yara_rules"
+          test -f "$package_bin/yara_rules/protectors.yara"
+          mv build/bin build/unstaged
+          "$package_bin/manalyze" --version | grep -F "Manalyze ${RELEASE_TAG#v} "
+          "$package_bin/manalyze" --help | grep -F 'virustotal:'
+          "$package_bin/manalyze" -p compilers test/testfiles/manatest.exe | grep -F 'Microsoft Visual C++ 8'
+          if [ "${{ matrix.platform }}" = macos ]; then
+            lipo -verify_arch arm64 "$package_bin/manalyze"
+          fi
 
           echo "package_name=$package_name" >> "$GITHUB_ENV"
           echo "package_dir=$package_dir" >> "$GITHUB_ENV"
@@ -216,6 +238,12 @@ jobs:
           if (-not (Get-ChildItem $packageBin -File | Where-Object { $_.Name -like "*plugin_virustotal*" })) { throw "VirusTotal plugin is missing from package directory" }
           if (-not (Test-Path "$packageBin/manalyze.conf")) { throw "manalyze.conf is missing from package directory" }
           if (-not (Test-Path "$packageBin/yara_rules")) { throw "yara_rules directory is missing from package directory" }
+
+          Move-Item build/bin build/unstaged
+          $version = & "$packageBin/manalyze.exe" --version
+          if ($LASTEXITCODE -ne 0 -or $version[0] -notlike "Manalyze $($env:RELEASE_TAG.TrimStart('v')) *") { throw "Version mismatch" }
+          $report = & "$packageBin/manalyze.exe" -p compilers test/testfiles/manatest.exe
+          if ($LASTEXITCODE -ne 0 -or -not ($report -match 'Microsoft Visual C\+\+ 8')) { throw "Packaged compiler rules failed" }
 
           "package_name=$packageName" | Out-File -FilePath $env:GITHUB_ENV -Append
           "package_dir=$packageDir" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -244,8 +272,16 @@ jobs:
           if (-not ($entries -contains "$env:package_name/manalyze.conf")) { throw "manalyze.conf missing from zip package directory" }
           if (-not ($entries | Where-Object { $_ -like "$env:package_name/yara_rules/*" })) { throw "yara_rules missing from zip package directory" }
 
+      - name: Save tested release candidate
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}
+          path: dist/*.${{ matrix.archive_ext }}
+          if-no-files-found: error
+
       - name: Upload Unix release asset
-        if: matrix.platform != 'windows'
+        if: github.event_name != 'push' && matrix.platform != 'windows'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -255,7 +291,7 @@ jobs:
           gh release upload "$RELEASE_TAG" "dist/${package_name}.tar.gz" --clobber
 
       - name: Upload Windows release asset
-        if: matrix.platform == 'windows'
+        if: github.event_name != 'push' && matrix.platform == 'windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

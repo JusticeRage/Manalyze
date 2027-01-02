@@ -1,0 +1,52 @@
+name: Publish tested archives
+
+on:
+  push:
+    tags: ['v1.1.0']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Require successful master checks on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          for workflow in ci.yml manapy.yml release.yml; do
+            run=$(gh run list --workflow "$workflow" --branch master --event push \
+              --commit "$commit" --limit 1 --json databaseId,conclusion \
+              --jq '.[] | select(.conclusion == "success") | .databaseId')
+            if [ -z "$run" ]; then
+              echo "Missing successful $workflow run for $commit" >&2
+              exit 1
+            fi
+            if [ "$workflow" = release.yml ]; then
+              for platform in linux macos windows; do
+                gh run download "$run" --name "native-$platform" --dir "dist/native-$platform"
+              done
+            fi
+          done
+
+      - name: Publish the three tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "dist/native-linux/manalyze-$GITHUB_REF_NAME-linux-x64.tar.gz"
+            "dist/native-macos/manalyze-$GITHUB_REF_NAME-macos-arm64.tar.gz"
+            "dist/native-windows/manalyze-$GITHUB_REF_NAME-windows-x64.zip"
+          )
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Manalyze $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" "${assets[@]}"
