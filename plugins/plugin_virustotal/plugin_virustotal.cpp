@@ -72,7 +72,6 @@ bool query_virus_total(const std::string& hash, const std::string& api_key, std:
 class VirusTotalPlugin : public IPlugin
 {
 public:
-	int get_api_version() const override { return 1; }
 
 	pString get_id() const override {
 		return std::make_shared<std::string>("virustotal");

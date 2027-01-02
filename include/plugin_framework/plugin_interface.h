@@ -57,7 +57,8 @@ public:
 	 *
 	 *	@return	The API version of the plugin.
 	 */
-	virtual int get_api_version() const = 0;
+	static constexpr int API_VERSION = 2;
+	virtual int get_api_version() const { return API_VERSION; }
 
 	/**
 	 *	@brief	Returns the identifier of the plugin.

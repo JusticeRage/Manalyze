@@ -226,7 +226,6 @@ bool check_dlls(const mana::PE& pe,
 class ImportsPlugin : public IPlugin
 {
 public:
-	int get_api_version() const override { return 1; }
 
 	pString get_id() const override {
 		return std::make_shared<std::string>("imports");

@@ -163,7 +163,6 @@ void add_certificate_information(const pPKCS7& p, const pResult& res)
  */
 class OpenSSLAuthenticodePlugin : public IPlugin
 {
-    int get_api_version() const override { return 1; }
 
     pString get_id() const override {
         return std::make_shared<std::string>("authenticode");

@@ -19,7 +19,7 @@
 
 namespace plugin {
 
-int PluginManager::API_VERSION = 1;
+int PluginManager::API_VERSION = IPlugin::API_VERSION;
 
 void PluginManager::load(const std::string& path)
 {

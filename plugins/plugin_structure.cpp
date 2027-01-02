@@ -272,7 +272,6 @@ void check_directories(const mana::PE& pe, const mana::image_optional_header& op
 }
 
 class StructurePlugin : public IPlugin {
-    int get_api_version() const override { return 1; }
     pString get_id() const override { return std::make_shared<std::string>("structure"); }
     pString get_description() const override {
         return std::make_shared<std::string>("Reports inconsistent PE layouts and incomplete directory parsing.");
