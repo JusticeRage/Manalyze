@@ -124,7 +124,7 @@ Build the project again, and the plugin will automatically appear in the program
       - all: Run all the available plugins.
 
     $ bin/manalyze -p helloworld malware.mal 
-    * Manalyze 1.0 *
+    * Manalyze 1.1.0 *
 
     -------------------------------------------------------------------------------
     malware.mal
