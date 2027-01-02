@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "test" / "parser_amplification_gate.py"
 BENCHMARK = Path(os.environ.get(
     "PARSER_AMPLIFICATION_BENCHMARK",
-    "/tmp/opencode/manalyze-rich-coff-dev/bin/parser-amplification-benchmark",
+    str(ROOT / "bin" / "parser-amplification-benchmark"),
 ))
 FIXTURE = ROOT / "test" / "testfiles" / "manatest.exe"
 ADVERSARIAL_NAMES = [

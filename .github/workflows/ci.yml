@@ -33,3 +33,9 @@ jobs:
       - name: Run tests (Linux)
         if: runner.os == 'Linux'
         run: ./bin/manalyze-tests
+
+      - name: Run parser limits and amplification regression tests
+        run: |
+          ./bin/manalyze-parser-tests
+          PARSER_AMPLIFICATION_BENCHMARK="$PWD/bin/parser-amplification-benchmark" \
+            python3 test/parser_amplification_gate_test.py
