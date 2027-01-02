@@ -27,7 +27,7 @@ rule entry {
 }
 """)
     (rules / "protectors.yara").write_text("rule empty { condition: false }")
-    # Data paths and compiled rule caches are process-wide.
+    # Exercise file and byte scans in a fresh process with a writable cache.
     subprocess.run([sys.executable, "-c", """
 from pathlib import Path
 import struct
@@ -48,7 +48,8 @@ for address, expected in [(rva, True), (rva + 1, False), (0, False), (0x2FFF, Fa
     path.write_bytes(data)
     for image in (m.PE(str(path)), m.PE.from_bytes(data)):
         assert bool(image.analyze("peid")) == expected, address
-""", str(tmp_path)], check=True, env=dict(os.environ, MANALYZE_DATA_DIR=str(tmp_path)))
+""", str(tmp_path)], check=True, env=dict(os.environ, MANALYZE_DATA_DIR=str(tmp_path),
+                                         MANALYZE_CACHE_DIR=str(tmp_path / "cache")))
 
 
 @pytest.mark.parametrize("stub", [
@@ -141,3 +142,30 @@ def test_oreans_3_section_signatures(tmp_path, name):
     offset = pe.get_offset_from_rva(pe.OPTIONAL_HEADER.AddressOfEntryPoint)
     data[offset:offset + len(stub)] = stub
     assert not matches()  # Prefer the specific 2.x loader.
+
+
+def test_yara_cache_separates_same_named_rules(tmp_path):
+    env = dict(os.environ, MANALYZE_CACHE_DIR=str(tmp_path / "shared"))
+    for name in ("first", "second", "first"):
+        rules = tmp_path / name / "yara_rules"
+        rules.mkdir(parents=True, exist_ok=True)
+        path = rules / "compilers.yara"
+        if not path.exists():
+            path.write_text(f'''
+rule compiler {{
+    meta:
+        description = "{name}"
+    strings:
+        $mz = "MZ"
+    condition:
+        $mz at 0
+}}
+''')
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+        env["MANALYZE_DATA_DIR"] = str(rules.parent)
+        subprocess.run([sys.executable, "-c", """
+import sys
+import manalyze as m
+result, = m.PE("testfiles/manatest3.exe").analyze("compilers")
+assert sys.argv[1] in result.information.values(), result
+""", name], check=True, env=env)

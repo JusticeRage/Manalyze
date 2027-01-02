@@ -41,4 +41,4 @@ ClamAV signatures are divided into two files, the "main" and the "daily" signatu
 
     python yara_rules/update_clamav_signatures.py --main
 
-The rules folder is located under ``${CMAKE_INSTALL_DATADIR}/manalyze/yara_rules`` when installed (commonly ``/usr/share/manalyze/yara_rules`` or ``/usr/local/share/manalyze/yara_rules``). Compiled Yara caches are stored in ``$XDG_CACHE_HOME/manalyze/yara_rules`` or ``~/.cache/manalyze/yara_rules`` by default, and can be overridden with ``MANALYZE_CACHE_DIR``. You can also override locations with ``MANALYZE_CONFIG_DIR``, ``MANALYZE_DATA_DIR``, and ``MANALYZE_PLUGIN_DIR``.
+The rules folder is located under ``${CMAKE_INSTALL_DATADIR}/manalyze/yara_rules`` when installed (commonly ``/usr/share/manalyze/yara_rules`` or ``/usr/local/share/manalyze/yara_rules``). Compiled Yara caches are separated by the source rules directory and stored in ``$XDG_CACHE_HOME/manalyze/yara_rules`` or ``~/.cache/manalyze/yara_rules`` by default, and can be overridden with ``MANALYZE_CACHE_DIR``. You can also override locations with ``MANALYZE_CONFIG_DIR``, ``MANALYZE_DATA_DIR``, and ``MANALYZE_PLUGIN_DIR``.
