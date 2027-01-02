@@ -210,7 +210,7 @@ jobs:
           "$package_bin/manalyze" --help | grep -F 'virustotal:'
           "$package_bin/manalyze" -p compilers test/testfiles/manatest.exe | grep -F 'Microsoft Visual C++ 8'
           if [ "${{ matrix.platform }}" = macos ]; then
-            lipo -verify_arch arm64 "$package_bin/manalyze"
+            lipo "$package_bin/manalyze" -verify_arch arm64
           fi
 
           echo "package_name=$package_name" >> "$GITHUB_ENV"
