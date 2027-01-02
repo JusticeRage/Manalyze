@@ -33,6 +33,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install boost openssl@3
+          # Python may be universal2, but the CMake build targets the host.
+          echo "ARCHFLAGS=-arch $(uname -m)" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$(brew --prefix boost):$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion | cut -d. -f1).0" >> "$GITHUB_ENV"
           python -m pip install delocate
