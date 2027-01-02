@@ -442,7 +442,7 @@ public:
 	 *
 	 *	@param	void* p	The memory to free.
 	 */
-	void operator delete(void* p);
+	DECLSPEC void operator delete(void* p);
 
 private:
 	PE(const std::string& display_path, pFile file_handle,
