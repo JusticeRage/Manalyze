@@ -98,16 +98,20 @@ public:
 			return res;
 		}
 
-		class SHA256 digest;
+		// Construct inside hash-library so Windows callers only use the exported ABI.
+		auto digest = hash::create_hash("2.16.840.1.101.3.4.2.1"); // SHA-256
+		if (!digest) {
+			return res;
+		}
 		for (std::uint64_t pos = 0; pos < pe.get_filesize(); ) {
 			auto bytes = pe.get_bytes_at_offset(pos, 65536);
 			if (!bytes || bytes->empty()) {
 				return res;
 			}
-			digest.add(bytes->data(), bytes->size());
+			digest->add(bytes->data(), bytes->size());
 			pos += bytes->size();
 		}
-		std::string sha256_hash = digest.getHash();
+		std::string sha256_hash = digest->getHash();
 		std::string json;
 
 		try {
